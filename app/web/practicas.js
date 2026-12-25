@@ -1,0 +1,49 @@
+/* Prácticas y retos: lista los enunciados de app/enunciados (Markdown), los muestra y corrige sus cuestionarios.
+   Formato del Markdown y de los cuestionarios: ver app/enunciados/00-plantilla.md. */
+function crearPracticas(op={}){
+ const $=id=>document.getElementById(id),dlg=$('d-pra'),lista=$('pra-lista'),art=$('pra-art');
+ const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+ let docs=[],actual=null;
+ const inl=t=>esc(t).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g,'$1<em>$2</em>')
+  .replace(/\[([^\]]+)\]\(((?:https?:\/\/|#)[^)\s]+)\)/g,(m,a,u)=>u[0]=='#'?`<a href="${u}">${a}</a>`:`<a href="${u}" target="_blank" rel="noopener">${a} <span class="sr">(se abre en otra pestaña)</span></a>`);
+ /* cuestionario: "? pregunta", "- [ ] opción" / "- [x] correcta", "= valor ±tolerancia unidad", "> explicación" */
+ function test(lin,n,titulo){const P=[];let q=null;
+  for(const l of lin){let m;
+   if(m=l.match(/^\?\s*(.+)/))P.push(q={t:m[1],o:[],ok:[],num:null,ex:''});
+   else if(q&&(m=l.match(/^-\s*\[( |x|X)\]\s*(.+)/))){if(m[1]!=' ')q.ok.push(q.o.length);q.o.push(m[2])}
+   else if(q&&(m=l.match(/^=\s*(-?[\d.,]+(?:e-?\d+)?)\s*(?:±\s*([\d.,]+))?\s*(.*)$/)))q.num={v:+m[1].replace(',','.'),tol:m[2]!=null?+m[2].replace(',','.'):Math.abs(+m[1].replace(',','.'))*0.01||1e-9,u:m[3].trim()};
+   else if(q&&(m=l.match(/^>\s*(.*)/)))q.ex+=(q.ex?' ':'')+m[1]}
+  const id=`${actual}:${n}`;
+  return`<form class="test" data-test="${esc(id)}" data-n="${n}"><h3>${inl(titulo||'Cuestionario')}</h3><p class="sub">Autocorregido: marca tus respuestas y pulsa «Corregir». Se guardan en este navegador.</p>${P.map((q,i)=>`<fieldset data-q="${i}" data-ok="${q.ok.join(',')}"${q.num?` data-v="${q.num.v}" data-tol="${q.num.tol}"`:''}><legend>${i+1}. ${inl(q.t)}</legend>${q.num?`<label>Respuesta <input type="text" inputmode="decimal" name="q${i}" autocomplete="off">${q.num.u?' '+esc(q.num.u):''}</label>`:q.o.map((o,j)=>`<label><input type="${q.ok.length>1?'checkbox':'radio'}" name="q${i}" value="${j}"> ${inl(o)}</label>`).join('')}${q.ok.length>1?'<p class="sub">Puede haber varias correctas.</p>':''}<p class="res" aria-live="polite"></p>${q.ex?`<p class="expl" hidden>${inl(q.ex)}</p>`:''}</fieldset>`).join('')}<div class="botones"><button type="submit">Corregir</button><button type="button" data-borra>Borrar respuestas</button></div><p class="nota" aria-live="polite"></p></form>`}
+ function md(txt){txt=txt.replace(/^---\n[\s\S]*?\n---\n/,'');const L=txt.replace(/\r/g,'').split('\n');let o='',i=0,nt=0;
+  const para=[];const cierra=()=>{if(para.length){o+=`<p>${inl(para.join(' '))}</p>`;para.length=0}};
+  while(i<L.length){const l=L[i];let m;
+   if(/^```/.test(l)){cierra();const b=[];i++;while(i<L.length&&!/^```/.test(L[i]))b.push(L[i++]);i++;o+=`<pre><code>${esc(b.join('\n'))}</code></pre>`;continue}
+   if(m=l.match(/^:::\s*(test|nota|aviso)\s*(.*)$/)){cierra();const b=[];i++;while(i<L.length&&!/^:::\s*$/.test(L[i]))b.push(L[i++]);i++;o+=m[1]=='test'?test(b,nt++,m[2]):`<aside class="${m[1]}"><strong>${m[1]=='nota'?'Nota':'Atención'}${m[2]?': '+inl(m[2]):''}</strong>${md(b.join('\n'))}</aside>`;continue}
+   if(m=l.match(/^(#{1,4})\s+(.*)/)){cierra();const h=Math.min(6,m[1].length+1),id=m[2].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-');o+=`<h${h} id="${id}">${inl(m[2])}</h${h}>`;i++;continue}
+   if(/^\|/.test(l)){cierra();const f=[];while(i<L.length&&/^\|/.test(L[i]))f.push(L[i++]);const c=r=>r.replace(/^\||\|$/g,'').split('|').map(x=>x.trim());const sep=f[1]&&/^[\s|:-]+$/.test(f[1]);o+=`<table>${sep?`<thead><tr>${c(f[0]).map(x=>`<th scope="col">${inl(x)}</th>`).join('')}</tr></thead>`:''}<tbody>${f.slice(sep?2:0).map(r=>`<tr>${c(r).map(x=>`<td>${inl(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;continue}
+   if(/^\s*([-*]|\d+\.)\s+/.test(l)){cierra();const lista=(ind)=>{const ord=/^\s*\d+\./.test(L[i]);let h=`<${ord?'ol':'ul'}>`;while(i<L.length&&(m=L[i].match(/^(\s*)([-*]|\d+\.)\s+(.*)/))&&m[1].length>=ind){if(m[1].length>ind){h=h.replace(/<\/li>$/,'')+lista(m[1].length)+'</li>';continue}let t=m[3];i++;while(i<L.length&&/^\s{2,}\S/.test(L[i])&&!/^\s*([-*]|\d+\.)\s+/.test(L[i]))t+=' '+L[i++].trim();h+=`<li>${inl(t)}</li>`}return h+`</${ord?'ol':'ul'}>`};o+=lista(l.match(/^\s*/)[0].length);continue}
+   if(m=l.match(/^>\s?(.*)/)){cierra();const b=[];while(i<L.length&&(m=L[i].match(/^>\s?(.*)/))){b.push(m[1]);i++}o+=`<blockquote>${md(b.join('\n'))}</blockquote>`;continue}
+   if(!l.trim()){cierra();i++;continue}
+   para.push(l.trim());i++}
+  cierra();return o}
+ const clave=f=>'zl-test:'+f.dataset.test;
+ function carga(f){try{const v=JSON.parse(localStorage.getItem(clave(f))||'{}');for(const fs of f.querySelectorAll('fieldset')){const r=v[fs.dataset.q];if(r==null)continue;for(const e of fs.querySelectorAll('input'))if(e.type=='text')e.value=r;else e.checked=[].concat(r).includes(e.value)}}catch{}}
+ function corrige(f){let bien=0;const v={},fs=[...f.querySelectorAll('fieldset')];
+  for(const q of fs){const ins=[...q.querySelectorAll('input')];let ok;
+   if(q.dataset.v!=null){const t=ins[0].value.trim().replace(',','.');v[q.dataset.q]=ins[0].value;ok=t!==''&&Math.abs(+t-+q.dataset.v)<=+q.dataset.tol}
+   else{const s=ins.filter(e=>e.checked).map(e=>e.value);v[q.dataset.q]=s;ok=s.sort().join(',')==q.dataset.ok.split(',').sort().join(',')}
+   bien+=ok;q.classList.toggle('bien',ok);q.classList.toggle('mal',!ok);q.querySelector('.res').textContent=ok?'✓ Correcta':'✗ Incorrecta';const e=q.querySelector('.expl');if(e)e.hidden=false}
+  localStorage.setItem(clave(f),JSON.stringify(v));f.querySelector('.nota').textContent=`Resultado: ${bien} de ${fs.length} (${Math.round(bien/fs.length*100)} %)`}
+ art.addEventListener('submit',e=>{e.preventDefault();corrige(e.target)});
+ art.addEventListener('click',async e=>{const pb=e.target.closest('[data-partida]');if(pb){try{const r=await fetch('/enunciados/'+pb.dataset.partida+'.json');if(!r.ok)throw 0;op.partida?.(await r.json(),docs.find(x=>x.id==pb.dataset.partida));dlg.close()}catch{pb.insertAdjacentHTML('afterend',' <small role="alert">No se pudo cargar el proyecto de partida.</small>')}return}if(!e.target.matches('[data-borra]'))return;const f=e.target.form;localStorage.removeItem(clave(f));f.reset();for(const q of f.querySelectorAll('fieldset')){q.classList.remove('bien','mal');q.querySelector('.res').textContent='';const x=q.querySelector('.expl');if(x)x.hidden=true}f.querySelector('.nota').textContent=''});
+ async function abre(id){actual=id;for(const b of lista.querySelectorAll('button'))b.setAttribute('aria-current',b.dataset.id==id?'true':'false');art.innerHTML='<p>Cargando…</p>';
+  try{const r=await fetch('/enunciados/'+id+'.md');if(!r.ok)throw 0;const doc=docs.find(x=>x.id==id);art.innerHTML=(doc?.partida?`<p class="partida"><button type="button" data-partida="${esc(id)}">Abrir el proyecto de partida</button> <small>Sustituye el proyecto abierto; después podrás volver a él desde los mensajes.</small></p>`:'')+md(await r.text());art.querySelectorAll('form.test').forEach(carga);art.scrollTop=0;const h=art.querySelector('h2');if(h){h.tabIndex=-1;h.focus()}}catch{art.innerHTML='<p>No se pudo cargar el enunciado.</p>'}}
+ const GRUPOS=[['hw','Solo hardware (VHDL)'],['sw','Solo software (C)'],['mixto','Diseño mixto (hardware y software)'],['plantilla','Para el profesorado']],grupo=x=>x.tipo=='plantilla'?'plantilla':x.itinerario||'mixto';
+ async function muestra(){if(!dlg.open)dlg.showModal();if(!docs.length){try{docs=await(await fetch('/api/enunciados')).json()}catch{docs=[]}
+   lista.innerHTML=GRUPOS.map(([t,n])=>{const num=x=>x.codigo?+x.codigo.replace(/\D/g,''):1e9,d=docs.filter(x=>grupo(x)==t).sort((a,b)=>num(a)-num(b)||(a.id<b.id?-1:1));return d.length?`<h3>${n}</h3><ul>${d.map(x=>`<li><button type="button" data-id="${esc(x.id)}" aria-current="false"><span>${x.codigo?esc(x.codigo)+'. ':''}${esc(x.titulo)}</span>${x.nivel?`<small>${esc(x.nivel)}${x.duracion?' · '+esc(x.duracion):''}</small>`:''}</button></li>`).join('')}</ul>`:''}).join('')||'<p>No hay enunciados.</p>'}
+  if(!actual&&docs[0])abre(docs.find(x=>grupo(x)=='hw')?.id||docs[0].id)}
+ lista.addEventListener('click',e=>{const b=e.target.closest('button[data-id]');if(b)abre(b.dataset.id)});
+ $('pra-cierra').onclick=()=>dlg.close();
+ return{muestra,md}
+}

@@ -1,0 +1,57 @@
+{
+ "bloques": [
+  "ps7",
+  "pines",
+  "axi_gpio"
+ ],
+ "conexiones": [
+  [
+   "ps7.M_AXI",
+   "axi_gpio.S_AXI"
+  ],
+  [
+   "axi_gpio.IRQ",
+   "ps7.IRQ_F2P"
+  ],
+  [
+   "axi_gpio.GPIO",
+   "pines.AXI_GPIO"
+  ]
+ ],
+ "mesa": [
+  "8ld"
+ ],
+ "fuentes": {
+  "ps7": {
+   "main.c": "/* Guía S1: escribe por el terminal y responde a las teclas. */\n#include <stdio.h>\n#include \"xparameters.h\"\n#include \"xuartps_hw.h\"\n\nint main(void)\n{\n    printf(\"Hola\\r\\n\");\n    while (1) {\n        /* completar */\n    }\n}\n"
+  },
+  "pines": {
+   "zybo.xdc": "## Pines de la Zybo Z7-10 para un proyecto solo de PL (sin procesador), como el XDC maestro de Digilent.\n## Quita el # de las líneas que uses y cambia el nombre entre llaves por el de tu puerto.\n\n## Reloj de 125 MHz de la placa: el reloj de tu diseño\n#set_property -dict { PACKAGE_PIN K17  IOSTANDARD LVCMOS33 } [get_ports { clk }];\n#create_clock -add -name sys_clk_pin -period 8.00 -waveform {0 4} [get_ports { clk }];\n\n## Interruptores\nset_property -dict { PACKAGE_PIN G15  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[0] }];\nset_property -dict { PACKAGE_PIN P15  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[1] }];\nset_property -dict { PACKAGE_PIN W13  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[2] }];\nset_property -dict { PACKAGE_PIN T16  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[3] }];\n\n## Botones\nset_property -dict { PACKAGE_PIN K18  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[4] }];\nset_property -dict { PACKAGE_PIN P16  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[5] }];\nset_property -dict { PACKAGE_PIN K19  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[6] }];\nset_property -dict { PACKAGE_PIN Y16  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[7] }];\n\n## LEDs LD0-LD3\n#set_property -dict { PACKAGE_PIN M14  IOSTANDARD LVCMOS33 } [get_ports { led[0] }];\n#set_property -dict { PACKAGE_PIN M15  IOSTANDARD LVCMOS33 } [get_ports { led[1] }];\n#set_property -dict { PACKAGE_PIN G14  IOSTANDARD LVCMOS33 } [get_ports { led[2] }];\n#set_property -dict { PACKAGE_PIN D18  IOSTANDARD LVCMOS33 } [get_ports { led[3] }];\n\n## LED RGB LD6\n#set_property -dict { PACKAGE_PIN V16  IOSTANDARD LVCMOS33 } [get_ports { led6_r }];\n#set_property -dict { PACKAGE_PIN F17  IOSTANDARD LVCMOS33 } [get_ports { led6_g }];\n#set_property -dict { PACKAGE_PIN M17  IOSTANDARD LVCMOS33 } [get_ports { led6_b }];\n\n## Pmod JA (pines 1-4 y 7-10)\n#set_property -dict { PACKAGE_PIN N15  IOSTANDARD LVCMOS33 } [get_ports { ja[0] }];\n#set_property -dict { PACKAGE_PIN L14  IOSTANDARD LVCMOS33 } [get_ports { ja[1] }];\n#set_property -dict { PACKAGE_PIN K16  IOSTANDARD LVCMOS33 } [get_ports { ja[2] }];\n#set_property -dict { PACKAGE_PIN K14  IOSTANDARD LVCMOS33 } [get_ports { ja[3] }];\n#set_property -dict { PACKAGE_PIN N16  IOSTANDARD LVCMOS33 } [get_ports { ja[4] }];\n#set_property -dict { PACKAGE_PIN L15  IOSTANDARD LVCMOS33 } [get_ports { ja[5] }];\n#set_property -dict { PACKAGE_PIN J16  IOSTANDARD LVCMOS33 } [get_ports { ja[6] }];\n#set_property -dict { PACKAGE_PIN J14  IOSTANDARD LVCMOS33 } [get_ports { ja[7] }];\n\n## Pmod JC (pines 1-4 y 7-10)\nset_property -dict { PACKAGE_PIN V15  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[0] }];\nset_property -dict { PACKAGE_PIN W15  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[1] }];\nset_property -dict { PACKAGE_PIN T11  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[2] }];\nset_property -dict { PACKAGE_PIN T10  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[3] }];\nset_property -dict { PACKAGE_PIN W14  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[4] }];\nset_property -dict { PACKAGE_PIN Y14  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[5] }];\nset_property -dict { PACKAGE_PIN T12  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[6] }];\nset_property -dict { PACKAGE_PIN U12  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[7] }];\n\n## Pmod JD (pines 1-4 y 7-10)\n#set_property -dict { PACKAGE_PIN T14  IOSTANDARD LVCMOS33 } [get_ports { jd[0] }];\n#set_property -dict { PACKAGE_PIN T15  IOSTANDARD LVCMOS33 } [get_ports { jd[1] }];\n#set_property -dict { PACKAGE_PIN P14  IOSTANDARD LVCMOS33 } [get_ports { jd[2] }];\n#set_property -dict { PACKAGE_PIN R14  IOSTANDARD LVCMOS33 } [get_ports { jd[3] }];\n#set_property -dict { PACKAGE_PIN U14  IOSTANDARD LVCMOS33 } [get_ports { jd[4] }];\n#set_property -dict { PACKAGE_PIN U15  IOSTANDARD LVCMOS33 } [get_ports { jd[5] }];\n#set_property -dict { PACKAGE_PIN V17  IOSTANDARD LVCMOS33 } [get_ports { jd[6] }];\n#set_property -dict { PACKAGE_PIN V18  IOSTANDARD LVCMOS33 } [get_ports { jd[7] }];\n\n## Pmod JE (pines 1-4 y 7-10)\n#set_property -dict { PACKAGE_PIN V12  IOSTANDARD LVCMOS33 } [get_ports { je[0] }];\n#set_property -dict { PACKAGE_PIN W16  IOSTANDARD LVCMOS33 } [get_ports { je[1] }];\n#set_property -dict { PACKAGE_PIN J15  IOSTANDARD LVCMOS33 } [get_ports { je[2] }];\n#set_property -dict { PACKAGE_PIN H15  IOSTANDARD LVCMOS33 } [get_ports { je[3] }];\n#set_property -dict { PACKAGE_PIN V13  IOSTANDARD LVCMOS33 } [get_ports { je[4] }];\n#set_property -dict { PACKAGE_PIN U17  IOSTANDARD LVCMOS33 } [get_ports { je[5] }];\n#set_property -dict { PACKAGE_PIN T17  IOSTANDARD LVCMOS33 } [get_ports { je[6] }];\n#set_property -dict { PACKAGE_PIN Y17  IOSTANDARD LVCMOS33 } [get_ports { je[7] }];\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "8ld": "JC.1"
+ },
+ "bdir": {
+  "8ld": true
+ },
+ "ins": {
+  "ms": 3,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null
+  ]
+ }
+}

@@ -1,0 +1,63 @@
+{
+ "bloques": [
+  "pines",
+  "dac_fijo"
+ ],
+ "conexiones": [],
+ "mesa": [],
+ "propios": {
+  "dac_fijo": {
+   "top": "dac_fijo",
+   "axi": false,
+   "puertos": [
+    [
+     "sync",
+     "out",
+     1
+    ],
+    [
+     "dina",
+     "out",
+     1
+    ],
+    [
+     "dinb",
+     "out",
+     1
+    ],
+    [
+     "sclk",
+     "out",
+     1
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "dac_fijo": {
+   "dac_fijo.vhd": "-- Guía H10: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity dac_fijo is\n  port (sync : out std_logic;\n        dina : out std_logic;\n        dinb : out std_logic;\n        sclk : out std_logic);\nend dac_fijo;\n\narchitecture rtl of dac_fijo is\nbegin\n  -- completar\n  sync <= '0';\n  dina <= '0';\n  dinb <= '0';\n  sclk <= '0';\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": "JA.1",
+  "g1": null,
+  "gm1": null,
+  "s1": "da2.OA",
+  "m1": "da2.G4",
+  "s2": "da2.OB",
+  "m2": "da2.G4"
+ },
+ "bdir": {},
+ "ins": {
+  "ms": 1,
+  "sw": 8,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null
+  ]
+ }
+}

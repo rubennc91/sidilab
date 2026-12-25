@@ -1,0 +1,410 @@
+"""Pruebas del motor completo. Uso: RENODE=... EMBEDDEDSW=... python3 prueba_motor.py"""
+import copy, os, time
+import motor
+cat = motor.catalogo(True)
+CON = [["ps7.M_AXI", "axi_ad1.S_AXI"], ["ps7.M_AXI", "axi_da2.S_AXI"], ["axi_ad1.IRQ", "ps7.IRQ_F2P"], ["axi_ad1.PMOD", "pines.AD1"], ["axi_da2.PMOD", "pines.DA2"]]
+def proy(sol, ips=("axi_ad1", "axi_da2")):
+    f = {i: dict(cat["plantillas"][i]) for i in (*ips, "ps7", "pines")}
+    if sol:
+        for i in f: f[i].update(cat["soluciones"].get(i, {}))
+    return dict(bloques=["ps7", "pines", *ips], conexiones=CON, fuentes=f, banco=dict(ad1="JC.1", da2="JD.1", g1="ad1.A0", gm1="ad1.G3", j1a="da2.OA", j1b="ad1.A1"),
+                instrumentos=dict(gen=[dict(forma="seno", frec=1000, amp=1.2, offset=1.65), dict(forma="continua", offset=1)], sw=5, ms=3))
+def corre(n, p):
+    t = time.time(); r = motor.simula(p); print(f"--- {n}: ok={r['ok']} {time.time()-t:.1f}s", r["protocolo"], repr(r["uart"][-60:]))
+    for m in r["mensajes"]: print("   ", m)
+    return r
+def tramas(r, pre):
+    """Decodifica las tramas a partir de los pines, sin usar el modelo del Pmod."""
+    s = r["trazas"]["senales"]; k = [s.index(x) for x in pre]; out, cur, ant = [], None, [1, 1, 0, 0]
+    for _, d in r["trazas"]["digital"]:
+        v = [d >> i & 1 for i in k]
+        if ant[0] and not v[0]: cur = [0, 0]
+        elif cur and not v[0] and ant[1] and not v[1]: cur = [cur[0]*2+ant[2], cur[1]*2+ant[3]]
+        if cur and v[0] and not ant[0]: out.append(tuple(cur)); cur = None
+        ant = v
+    return out
+if __name__ == "__main__":
+    r = corre("solución", proy(True)); assert r["ok"] and "100 muestras" in r["uart"]
+    a, d = tramas(r, ("ad1_cs", "ad1_sclk", "ad1_d0", "ad1_d1")), tramas(r, ("da2_sync", "da2_sclk", "da2_dina", "da2_dinb"))
+    n = min(len(a), len(d)); assert n > 250 and all(a[i][0] == d[i][0] and d[i][1] == 4095 - a[i][0] for i in range(n-1)), "DAC != ADC"
+    assert all(a[i+1][1] == d[i][0] for i in range(n-2)), "lazo DA2 -> AD1"
+    print("    tramas comprobadas:", n)
+    ax = r["trazas"]["axi"]; assert any(x[1] == "W" for x in ax) and any(x[1] == "R" for x in ax), ax[:4]
+    print(f"    AXI: {len(ax)} transacciones; primera {ax[0][1]} 0x{ax[0][2]:08X} = 0x{ax[0][3]:X}")
+    r = corre("plantilla sin completar", proy(False)); assert any("ninguna trama" in m["texto"] for m in r["mensajes"])
+    p = proy(True); p["fuentes"]["axi_ad1"]["ad1_ctrl.vhd"] = p["fuentes"]["axi_ad1"]["ad1_ctrl.vhd"].replace("bits <= bits + 1;", "bits <= bits + 1", 1)
+    r = corre("error de VHDL", p); assert not r["ok"] and r["mensajes"][-1]["fichero"] == "ad1_ctrl.vhd"
+    p = proy(True); p["fuentes"]["ps7"]["main.c"] = p["fuentes"]["ps7"]["main.c"].replace("muestras++;", "muestra++;")
+    r = corre("error de C", p); assert not r["ok"] and any(m.get("fichero") == "main.c" for m in r["mensajes"])
+    p = proy(True); p["conexiones"] = [c for c in CON if c[1] != "axi_da2.S_AXI"]; assert not corre("AXI sin conectar", p)["ok"]
+    p = proy(True); p["fuentes"]["axi_da2"]["da2_ctrl.vhd"] = p["fuentes"]["axi_da2"]["da2_ctrl.vhd"].replace("if bits = 16 then", "if bits = 12 then")
+    r = corre("trama corta", p); assert any("menos de 16" in m["texto"] for m in r["mensajes"])
+    p = proy(True); p["fuentes"]["axi_ad1"]["ad1_ctrl.vhd"] = p["fuentes"]["axi_ad1"]["ad1_ctrl.vhd"].replace(":= 2)", ":= 1)")
+    r = corre("SCLK a 25 MHz", p); assert any("25.0 MHz" in m["texto"] for m in r["mensajes"])
+    p = proy(True); p["banco"]["ad1"] = "JE.7"
+    r = corre("AD1 en un conector que no es el del XDC", p); assert any("no asigna ningún puerto" in m["texto"] for m in r["mensajes"]) and "100 muestras" in r["uart"]
+    for a, b in zip("V15 W15 T11 T10".split(), "V13 U17 T17 Y17".split()): p["fuentes"]["pines"]["zybo.xdc"] = p["fuentes"]["pines"]["zybo.xdc"].replace(f"PACKAGE_PIN {a} ", f"PACKAGE_PIN {b} ")
+    r = corre("AD1 en JE con el XDC corregido", p); assert r["ok"] and not r["mensajes"] and tramas(r, ("ad1_cs", "ad1_sclk", "ad1_d0", "ad1_d1"))[100][0] > 100
+    p = proy(True); p["fuentes"]["pines"]["zybo.xdc"] = p["fuentes"]["pines"]["zybo.xdc"].replace("PACKAGE_PIN W15 ", "PACKAGE_PIN V15 ")
+    r = corre("pin repetido", p); assert not r["ok"] and any(m.get("fichero") == "zybo.xdc" for m in r["mensajes"])
+    p = proy(True); p["banco"]["da2"] = "JF.1"; r = corre("DA2 en JF", p); assert any("MIO" in m["texto"] for m in r["mensajes"])
+    x = cat["plantillas"]["pines"]["zybo.xdc"].replace("#set_property", "set_property").replace("set_property -dict { PACKAGE_PIN V15", "#").replace("set_property -dict { PACKAGE_PIN T14", "#")
+    x = "\n".join(l for l in x.splitlines() if "ad1_" not in l and "da2_" not in l)
+    p = dict(bloques=["ps7", "axi_leds", "pines"], conexiones=[["ps7.M_AXI", "axi_leds.S_AXI"], ["axi_leds.PLACA", "pines.GPIO"]], instrumentos=dict(sw=5, ms=1, btn=[None, [0.4, 0.7]]),
+             fuentes=dict(axi_leds={**cat["plantillas"]["axi_leds"], **cat["soluciones"]["axi_leds"]}, pines={"zybo.xdc": x}, ps7={"main.c": '#include "xparameters.h"\n#include "xil_io.h"\n#include "xil_printf.h"\nint main(void){xil_printf("sw=%d\\r\\n",Xil_In32(XPAR_AXI_LEDS_0_S_AXI_BASEADDR+4)&15);while(1){u32 v=Xil_In32(XPAR_AXI_LEDS_0_S_AXI_BASEADDR+4);Xil_Out32(XPAR_AXI_LEDS_0_S_AXI_BASEADDR,(v>>4)?15:(v&15));}}\n'}))
+    r = corre("LEDs, interruptores y botones", p); s = r["trazas"]["senales"].index("led0")
+    en = lambda ms: [d for c, d in r["trazas"]["digital"] if c <= ms * 50000][-1] >> s & 15
+    assert r["ok"] and "sw=5" in r["uart"] and (en(.35), en(.6), en(.9)) == (5, 15, 5), (en(.35), en(.6), en(.9))
+    p = proy(True); p["instrumentos"]["gen"][0]["out"] = False; r = corre("generador sin Output", p); assert any("Output" in m["texto"] for m in r["mensajes"]) and tramas(r, ("ad1_cs", "ad1_sclk", "ad1_d0", "ad1_d1"))[50][0] == 0
+    p = proy(True); p["banco"]["gm1"] = None; r = corre("generador sin masa", p); assert any("pinza de masa" in m["texto"] for m in r["mensajes"])
+    p = proy(True); p["instrumentos"]["gen"][0].update(amp=2.5, offset=0); r = corre("5 Vpp sin offset", p); assert any("satura" in m["texto"] for m in r["mensajes"])
+    eco = '#include "xparameters.h"\n#include "xil_printf.h"\n#include "xuartps_hw.h"\nint main(void){xil_printf("listo\\r\\n");while(1){char c=XUartPs_RecvByte(STDIN_BASEADDRESS);xil_printf("[%c]",c);}}\n'
+    p = proy(True); p["fuentes"]["ps7"] = {"main.c": eco}; p["uart_rx"] = dict(texto="Hola 12\r", ms=1); r = corre("eco por UART", p); assert "[H][o][l][a][ ][1][2]" in r["uart"] and "".join(chr(c) for c, _ in r["uart_t"]).startswith("listo") and 50000 <= next(t for c, t in r["uart_t"] if c == 72) < 60000
+    # Ejemplo del menú y C al estilo de las entregas reales: sondeo, usleep, math.h, printf con decimales, XTime, platform.h
+    menu = cat["ejemplos"]["menu"]["fuentes"]["ps7"]
+    p = proy(True); p["fuentes"]["ps7"] = dict(menu); p["uart_rx"] = dict(texto="15", ms=1); p["instrumentos"]["ms"] = 4
+    r = corre("ejemplo menú: leer AD1 y registros", p); assert r["ok"] and r["uart"].count("A0 (mV)") == 1 and "PERIODO=500" in r["uart"]
+    p["uart_rx"] = dict(texto="2", ms=0.5); r = corre("ejemplo menú: seno en el DA2", p); oa = [x[1] for x in r["trazas"]["dac"]]
+    assert r["ok"] and len(oa) > 100 and max(oa) > 3.0 and min(oa[10:]) < 0.3, (len(oa), max(oa), min(oa))
+    c = '#include <stdio.h>\n#include <math.h>\n#include "platform.h"\n#include "sleep.h"\n#include "xtime_l.h"\n#include "xil_printf.h"\n#include "xparameters.h"\n' \
+        'int main(void){init_platform();XTime a,b;XTime_GetTime(&a);usleep(100);XTime_GetTime(&b);volatile double x=0.5;' \
+        'printf("us=%d sin=%.3f\\r\\n",(int)((b-a)/(COUNTS_PER_SECOND/1000000)),sin(x));xil_printf("uart=%x\\r\\n",XPAR_PS7_UART_1_BASEADDR);cleanup_platform();while(1);}\n'
+    p = proy(True); p["fuentes"]["ps7"] = {"main.c": c}; p["instrumentos"]["ms"] = 1
+    r = corre("C como en Vitis", p); assert r["ok"] and "us=100 sin=0.479" in r["uart"] and "\nuart=E0001000" in r["uart"] and "\n\n" not in r["uart"], repr(r["uart"])
+    # axi_leds con la plantilla del XDC sin tocar: los pines están comentados y hay que decir dónde
+    _, ms = motor.lee_xdc(cat["plantillas"]["pines"]["zybo.xdc"], ["led[0]", "led[1]", "sw[0]", "extra"])
+    t = " | ".join(x["texto"] for x in ms); print("    XDC comentado:", t)
+    assert any(x["nivel"] == "error" and x["linea"] == 17 and "led[0], led[1], sw[0]" in x["texto"] and "quita el #" in x["texto"] for x in ms) and "extra" in t, ms
+    # Componentes propios: el VHDL de la solución subido como IP del alumno. Con los nombres de instancia de Vivado
+    # (AXI_AD1_0, AXI_DA2_0) salen los mismos XPAR_..._BASEADDR e IRQ, así que el mismo main.c debe dar lo mismo
+    import re
+    sol = proy(True)["fuentes"]
+    xdc = re.sub(r"\b((?:ad1|da2)_\w+)\b", r"\1_0", sol["pines"]["zybo.xdc"])
+    pe = dict(bloques=["ps7", "pines", "AXI_AD1_0", "AXI_DA2_0"], propios={"AXI_AD1_0": {}, "AXI_DA2_0": {}},
+              fuentes={"AXI_AD1_0": sol["axi_ad1"], "AXI_DA2_0": sol["axi_da2"], "ps7": sol["ps7"], "pines": {"zybo.xdc": xdc}},
+              conexiones=[["ps7.M_AXI", "AXI_AD1_0.S_AXI"], ["ps7.M_AXI", "AXI_DA2_0.S_AXI"], ["AXI_AD1_0.irq", "ps7.IRQ_F2P"]]
+              + [["AXI_AD1_0." + n, "pines.EXT"] for n in ("ad1_cs", "ad1_sclk")] + [["pines.EXT", "AXI_AD1_0." + n] for n in ("ad1_d0", "ad1_d1")]
+              + [["AXI_DA2_0." + n, "pines.EXT"] for n in ("da2_sync", "da2_sclk", "da2_dina", "da2_dinb")],
+              banco=proy(True)["banco"], instrumentos=proy(True)["instrumentos"])
+    g = motor.generados(pe)
+    assert "#define XPAR_AXI_AD1_0_S_AXI_BASEADDR 0x43C00000" in g["xparameters.h"] and "#define XPAR_FABRIC_AXI_AD1_0_IRQ_INTR 61U" in g["xparameters.h"], g["xparameters.h"]
+    assert "axi_ad1.h" in g and "axi_ad1_S_AXI_SLV_REG3_OFFSET 12" in g["axi_ad1.h"] and "ad1_cs_0 : out std_logic" in g["sistema.vhd"]
+    r = corre("componentes propios (solución subida como IP del alumno)", pe); assert r["ok"] and "100 muestras" in r["uart"], r["mensajes"]
+    a, d = tramas(r, ("ad1_cs_0", "ad1_sclk_0", "ad1_d0_0", "ad1_d1_0")), tramas(r, ("da2_sync_0", "da2_sclk_0", "da2_dina_0", "da2_dinb_0"))
+    n = min(len(a), len(d)); assert n > 250 and all(a[i][0] == d[i][0] and d[i][1] == 4095 - a[i][0] for i in range(n-1)), "DAC != ADC (propios)"
+    # Módulo sin AXI con reloj de FCLK a 100 MHz, std_logic_unsigned (-fsynopsys) y una ILA: sus sondas llegan al analizador,
+    # también la de una señal que solo va a la ILA (dbg), que la síntesis no debe eliminar
+    cnt = ("library ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.std_logic_unsigned.all;\nentity contador is\n  generic (N : integer := 4);\n"
+           "  port (clk, nrst : in std_logic; en : in std_logic; led : out std_logic_vector(N-1 downto 0));\nend contador;\n"
+           "architecture a of contador is\n  signal c : std_logic_vector(N+9 downto 0) := (others => '0');\n"
+           "  signal dbg : std_logic_vector(7 downto 0) := (others => '0');\n"
+           "  component ila_0 port (clk : in std_logic; probe0 : in std_logic_vector(13 downto 0); probe1 : in std_logic_vector(7 downto 0)); end component;\nbegin\n"
+           "  process(clk) begin if rising_edge(clk) then if nrst = '0' then c <= (others => '0'); else c <= c + 1; dbg <= dbg + 3; end if; end if; end process;\n"
+           "  led <= c(N+9 downto 10);\n  u_ila : ila_0 port map (clk => clk, probe0 => c, probe1 => dbg);\nend a;\n")
+    xl = re.sub(r"#(set_property .*)\[get_ports \{ led\[(\d)\] \}\]", r"\1[get_ports { led_0[\2] }]", cat["plantillas"]["pines"]["zybo.xdc"]); xl = re.sub(r"(?m)^set_property(?!.*led_0).*$", "", xl)
+    pc = dict(bloques=["ps7", "pines", "cont"], propios={"cont": {}}, ps7={"fclk": 100}, instrumentos=dict(ms=0.1),
+              fuentes={"cont": {"contador.vhd": cnt}, "ps7": {"main.c": "int main(void){while(1);}\n"}, "pines": {"zybo.xdc": xl}},
+              conexiones=[["ps7.FCLK_CLK0", "cont.clk"], ["ps7.FCLK_RESET0_N", "cont.nrst"], ["cont.led", "pines.EXT"]])
+    r = corre("módulo sin AXI a 100 MHz con ILA", pc); s = r["trazas"]["senales"]
+    assert r["ok"] and r["trazas"]["fclk"] == 100e6 and s[:4] == ["led_00", "led_01", "led_02", "led_03"], (s, r["mensajes"])
+    assert any("en está sin conectar" in m["texto"] for m in r["mensajes"]) and any("led_0[2]" in m["texto"] and "Sin pin" in m["texto"] for m in r["mensajes"]) is False
+    sube = [c for (c, d), (_, e) in zip(r["trazas"]["digital"][1:], r["trazas"]["digital"]) if (d & 1) and not (e & 1)]
+    assert len(sube) > 3 and all(abs(b - a - 2048) <= 1 for a, b in zip(sube, sube[1:])), sube[:6]
+    il = r["trazas"]["ila"]; ca = [(c, int(v, 16)) for c, k, v in il["cambios"] if k == 1]
+    assert [(x["n"], x["c"], x["w"]) for x in il["sondas"]] == [("u_ila/probe0", "c", 14), ("u_ila/probe1", "dbg", 8)], il["sondas"]
+    assert len(ca) > 5000 and all((b - a) % 256 == 3 for (_, a), (_, b) in zip(ca[:100], ca[1:101])), ca[:5]
+    assert not any("not bound" in m["texto"] or "default configuration" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+    print(f"    ILA: {len(il['cambios'])} cambios en {len(il['sondas'])} sondas")
+    # Errores del diagrama con componentes propios (sin simular)
+    for con, txt in (([["cont.led", "ps7.IRQ_F2P"]], "solo llegan señales de 1 bit"), ([["cont.nada", "pines.EXT"]], "ningún puerto nada"),
+                     ([["pines.EXT", "cont.led"]], "es una salida"), ([["ps7.FCLK_CLK0", "cont.led"]], "es una salida")):
+        q = copy.deepcopy(pc); q["conexiones"] = con; rr = motor.simula(q)
+        assert not rr["ok"] and any(txt in m["texto"] for m in rr["mensajes"]), (txt, rr["mensajes"])
+    q = copy.deepcopy(pc); q["fuentes"]["cont"]["contador.vhd"] = cnt.replace("led : out", "led : in"); q["conexiones"] = [["cont.led", "pines.EXT"]]
+    assert any("es una entrada" in m["texto"] for m in motor.simula(q)["mensajes"])
+    # Asistente «Nuevo componente»: plantilla AXI de Vivado con 8 registros, driver y SelfTest, más un módulo sin AXI
+    q = motor.plantilla(dict(nombre="mi_ip", axi=True, registros=8, puertos=[["leds", "out", 4]])); assert q["ok"], q
+    q2 = motor.plantilla(dict(nombre="filtro", axi=False, puertos=[["clk", "in", 1], ["x", "in", 12], ["y", "out", 12]])); assert q2["ok"], q2
+    c = ('#include "xparameters.h"\n#include "xil_printf.h"\n#include "mi_ip.h"\nint main(void){int r=mi_ip_Reg_SelfTest((void*)XPAR_MI_IP_0_S00_AXI_BASEADDR);'
+         'mi_ip_mWriteReg(XPAR_MI_IP_0_S00_AXI_BASEADDR,mi_ip_S00_AXI_SLV_REG7_OFFSET,0xCAFE);'
+         'xil_printf("selftest=%d reg7=%x\\r\\n",r,mi_ip_mReadReg(XPAR_MI_IP_0_S00_AXI_BASEADDR,mi_ip_S00_AXI_SLV_REG7_OFFSET));while(1);}\n')
+    pn = dict(bloques=["ps7", "pines", "mi_ip_0", "filtro_0"], propios={"mi_ip_0": {}, "filtro_0": {}}, instrumentos=dict(ms=1),
+              fuentes={"mi_ip_0": q["ficheros"], "filtro_0": q2["ficheros"], "ps7": {"main.c": c}, "pines": {"zybo.xdc": "\n"}},
+              conexiones=[["ps7.M_AXI", "mi_ip_0.S00_AXI"], ["ps7.FCLK_CLK0", "filtro_0.clk"]])
+    r = corre("asistente: plantilla AXI de 8 registros y driver", pn)
+    assert r["ok"] and "selftest=0 reg7=CAFE" in r["uart"].replace("cafe", "CAFE"), (r["uart"], r["mensajes"])
+    # Pmods sin protocolo: BTN y SWT mandan entradas de la FPGA y el 8LD recibe sus salidas (eco combinacional)
+    eco = ("library ieee;\nuse ieee.std_logic_1164.all;\nentity eco is port (b, s : in std_logic_vector(3 downto 0); l : out std_logic_vector(7 downto 0)); end;\n"
+           "architecture a of eco is begin l <= s & b; end;\n")
+    pin = lambda po, ps: "".join(f"set_property -dict {{ PACKAGE_PIN {x} IOSTANDARD LVCMOS33 }} [get_ports {{ {po}[{i}] }}]\n" for i, x in enumerate(ps.split()))
+    xe = pin("b_0", "V12 W16 J15 H15") + pin("s_0", "V13 U17 T17 Y17") + pin("l_0", "V15 W15 T11 T10 W14 Y14 T12 U12")
+    pp = dict(bloques=["ps7", "pines", "eco"], propios={"eco": {}}, instrumentos=dict(ms=0.2, psw=0b1010, pbtn=[[0.05, 0.1], None, None, [0.12, 0.15]]),
+              fuentes={"eco": {"eco.vhd": eco}, "ps7": {"main.c": "int main(void){while(1);}\n"}, "pines": {"zybo.xdc": xe}},
+              conexiones=[["pines.EXT", "eco.b"], ["pines.EXT", "eco.s"], ["eco.l", "pines.EXT"]], banco={"btn": "JE.1", "swt": "JE.7", "8ld": "JC.1"})
+    r = corre("Pmod BTN, SWT y 8LD", pp); s = r["trazas"]["senales"]; li = [s.index(f"l_0{i}") for i in range(8)]
+    led = lambda c: next(sum((d >> k & 1) << i for i, k in enumerate(li)) for cy, d in reversed(r["trazas"]["digital"]) if cy <= c)
+    f = r["trazas"]["fclk"] / 1000      # ciclos por ms
+    assert r["ok"] and [led(int(f * t)) for t in (0.02, 0.07, 0.11, 0.13, 0.18)] == [0xA0, 0xA1, 0xA0, 0xA8, 0xA0], ([hex(led(int(f * t))) for t in (0.02, 0.07, 0.11, 0.13, 0.18)], r["mensajes"])
+    assert not any(m["origen"] == "Banco" for m in r["mensajes"]), r["mensajes"]
+    try: motor.simula({**pp, "banco": {"ssd": "JE.1", "btn": "JE.7"}}); raise SystemExit("debía rechazarse")
+    except motor.ErrorProyecto as e: print("    rechazado:", e)
+    print("    Pmod BTN, SWT y 8LD correctos")
+    ej = cat["ejemplos"]["pmods"]["proyecto"]; pe = dict(bloques=ej["bloques"], propios={"demo": {}}, fuentes=ej["fuentes"], conexiones=ej["conexiones"], banco=ej["banco"], instrumentos=ej["ins"], ps7={"fclk": 50})
+    r = corre("ejemplo de los Pmods", pe); s = r["trazas"]["senales"]; li = [s.index(f"led_0{i}") for i in range(8)]; f = r["trazas"]["fclk"] / 1000
+    led = lambda t: next(sum((d >> k & 1) << i for i, k in enumerate(li)) for cy, d in reversed(r["trazas"]["digital"]) if cy <= int(f * t))
+    v = [led(t) for t in (5.9, 6.4, 9.9)]; assert r["ok"] and v[0] in (10, 11) and v[1] == 0 and v[2] in (6, 7), (v, r["mensajes"])
+    assert all(n in s for n in ("seg_00", "seg_06", "c_0")) and not any(m["origen"] == "Banco" for m in r["mensajes"]), (s, r["mensajes"])
+    print("    ejemplo de los Pmods: 8LD", v)
+    # Sin Renode cuando la PS no habla con la PL: mismas trazas que con Renode, y tramos largos
+    assert r["solo_pl"], "el ejemplo de los Pmods debía ir sin Renode"
+    pr = copy.deepcopy(pp); pr["fuentes"]["ps7"]["main.c"] = '#include "xil_printf.h"\nint main(void){xil_printf("hola\\r\\n");while(1);}\n'
+    pp["instrumentos"]["ms"] = pr["instrumentos"]["ms"] = 0.2
+    a1, a2 = corre("Pmod BTN, SWT y 8LD sin Renode", pp), corre("Pmod BTN, SWT y 8LD con Renode (usa el terminal)", pr)
+    assert a1["solo_pl"] and not a2["solo_pl"] and "hola" in a2["uart"], (a1.get("solo_pl"), a2.get("solo_pl"), a2["uart"])
+    assert a1["trazas"]["digital"] == a2["trazas"]["digital"], (a1["trazas"]["digital"][:6], a2["trazas"]["digital"][:6])
+    pe["instrumentos"] = dict(pe["instrumentos"], ms=200); t = time.time(); r = corre("ejemplo de los Pmods, 200 ms sin Renode", pe); dt = time.time() - t
+    assert r["ok"] and r["trazas"]["ciclos"] == 10_000_000 and len(r["trazas"]["digital"]) > 1000, (r["mensajes"], len(r["trazas"]["digital"]))
+    pr["instrumentos"]["ms"] = 20; r = corre("20 ms con Renode", pr); assert not r["ok"] and any("10 ms" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+    print(f"    sin Renode: trazas iguales que con Renode; 200 ms en {dt:.1f} s")
+    # KYPD (filas según las columnas que maneja la FPGA) y ENC (cuadratura, pulsador e interruptor)
+    te = ("library ieee;\nuse ieee.std_logic_1164.all;\nentity te is port (col : out std_logic_vector(3 downto 0); row, enc : in std_logic_vector(3 downto 0); l : out std_logic_vector(7 downto 0)); end;\n"
+          "architecture a of te is begin col <= \"1110\"; l <= row & enc; end;\n")
+    xk = pin("col_0", "T10 T11 W15 V15") + pin("row_0", "U12 T12 Y14 W14") + pin("enc_0", "V12 W16 J15 H15") + pin("l_0", "T14 T15 P14 R14 U14 U15 V17 V18")
+    pk = dict(bloques=["ps7", "pines", "te"], propios={"te": {}}, fuentes={"te": {"te.vhd": te}, "ps7": {"main.c": "int main(void){while(1);}\n"}, "pines": {"zybo.xdc": xk}},
+              conexiones=[["te.col", "pines.EXT"], ["pines.EXT", "te.row"], ["pines.EXT", "te.enc"], ["te.l", "pines.EXT"]], banco={"kypd": "JC.1", "enc": "JE.1", "8ld": "JD.1"},
+              instrumentos=dict(ms=0.2, kypd={"4": [0.05, 0.1], "5": [0.05, 0.1]}, enc=dict(giro=[0.1, 0.18, 2], btn=[0.02, 0.04], sw=1)))
+    r = corre("Pmod KYPD y ENC", pk); s = r["trazas"]["senales"]; li = [s.index(f"l_0{i}") for i in range(8)]; f = r["trazas"]["fclk"] / 1000
+    val = [sum((d >> k & 1) << i for i, k in enumerate(li)) for _, d in r["trazas"]["digital"]]; cyc = [c for c, _ in r["trazas"]["digital"]]
+    en = lambda t: next(v for c, v in zip(reversed(cyc), reversed(val)) if c <= int(f * t))
+    assert r["ok"] and r["solo_pl"] and [en(t) for t in (0.01, 0.03, 0.07, 0.19)] == [0xF9 + 2, 0xFF, 0xDB, 0xFB], ([hex(en(t)) for t in (0.01, 0.03, 0.07, 0.19)], r["mensajes"])
+    ab = [(v & 1, v >> 1 & 1) for c, v in zip(cyc, val) if int(f * 0.1) <= c < int(f * 0.185)]
+    cambios = [x for x, y in zip(ab[1:], ab) if x != y]
+    assert cambios[:4] == [(0, 1), (0, 0), (1, 0), (1, 1)] and len(cambios) == 8, ab[:10]
+    print("    Pmod KYPD y ENC correctos")
+    ej = cat["ejemplos"]["teclado"]["proyecto"]; pt = dict(bloques=ej["bloques"], propios={"tec": {}}, fuentes=ej["fuentes"], conexiones=ej["conexiones"], banco=ej["banco"], instrumentos=ej["ins"], ps7={"fclk": 50})
+    r = corre("ejemplo del teclado", pt); s = r["trazas"]["senales"]; li = [s.index(f"led_0{i}") for i in range(8)]; f = r["trazas"]["fclk"] / 1000
+    led = lambda t: next(sum((d >> k & 1) << i for i, k in enumerate(li)) for cy, d in reversed(r["trazas"]["digital"]) if cy <= int(f * t))
+    v = [led(t) for t in (0.5, 6, 12.5, 15.2, 19)]; assert r["ok"] and r["solo_pl"] and v == [0, 3, 5, 0, 0], (v, r["mensajes"])
+    print("    ejemplo del teclado: 8LD", v)
+    ej = cat["ejemplos"]["cls"]["proyecto"]; pc = dict(bloques=ej["bloques"], propios={"cls": {}}, fuentes=ej["fuentes"], conexiones=ej["conexiones"], banco=ej["banco"], instrumentos=ej["ins"], ps7={"fclk": 50})
+    r = corre("ejemplo del CLS", pc); cl = r["trazas"]["cls"]
+    assert r["ok"] and r["solo_pl"] and cl and cl[-1][2:] == ["Hola, ZyboLab   ", "SW = 0101       "] and cl[-1][1] & 3 == 3, (cl[-1:], r["mensajes"])
+    assert r["protocolo"]["CLS"]["tramas"] == 31 and not any("CLS" in m["texto"] for m in r["mensajes"]), (r["protocolo"], r["mensajes"])
+    rapido = {**pc, "fuentes": {**pc["fuentes"], "cls": {**pc["fuentes"]["cls"], "cls_spi.vhd": pc["fuentes"]["cls"]["cls_spi.vhd"].replace("MEDIO : natural := 50", "MEDIO : natural := 10")}}}
+    r = corre("CLS con SCK demasiado rápido", rapido); assert any("625 kHz" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+    print("    ejemplo del CLS:", cl[-1][2:])
+    ej = cat["ejemplos"]["oled"]["proyecto"]; po = dict(bloques=ej["bloques"], propios={"ole": {}}, fuentes=ej["fuentes"], conexiones=ej["conexiones"], banco=ej["banco"], instrumentos=ej["ins"], ps7={"fclk": 50})
+    t = time.time(); r = corre("ejemplo del OLED", po); ol = r["trazas"]["oled"]; dt = time.time() - t
+    fila = lambda y: bin(int(ol[-1][2][y * 32:(y + 1) * 32], 16))[2:].zfill(128)
+    assert r["ok"] and r["solo_pl"] and ol and ol[-1][1] & 1 and not any("OLED" in m["texto"] for m in r["mensajes"]), (ol[-1][:2] if ol else None, r["mensajes"], r["protocolo"])
+    assert fila(0) == "1" * 128 and fila(15)[8:32] == "1" * 24 and fila(15)[38:62] == "1" + "0" * 22 + "1" and fila(15)[98:122] == "1" * 24, [fila(y) for y in (0, 15)]
+    assert not ol[0][1] & 1 and r["protocolo"]["OLED"]["tramas"] == 20 + 512, (ol[0][:2], r["protocolo"])
+    mal = {**po, "fuentes": {**po["fuentes"], "ole": {**po["fuentes"]["ole"], "oled_demo.vhd": po["fuentes"]["ole"]["oled_demo.vhd"].replace("vbatc <= '0';", "vbatc <= '1';")}}}
+    r = corre("OLED sin el panel", mal); assert any("AF" in m["texto"] for m in r["mensajes"]) and not r["trazas"]["oled"][-1][1] & 1, r["mensajes"]
+    print(f"    ejemplo del OLED: imagen correcta; 120 ms en {dt:.1f} s")
+    # Proyecto solo de PL (sin procesador), como un proyecto RTL de Vivado: reloj de 125 MHz en K17, puertos con su nombre
+    vr = ("library ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n"
+          "entity cuenta is port (clk, rst_n : in std_logic; led : out std_logic_vector(3 downto 0)); end;\n"
+          "architecture a of cuenta is signal t : natural range 0 to 12499 := 0; signal c : unsigned(3 downto 0) := (others => '0'); begin\n"
+          "process (clk) begin if rising_edge(clk) then if rst_n = '0' then t <= 0; c <= (others => '0'); elsif t = 12499 then t <= 0; c <= c + 1; else t <= t + 1; end if; end if; end process;\n"
+          "led <= std_logic_vector(c); end;\n")
+    xr = cat["xdc_rtl"].replace("#set_property -dict { PACKAGE_PIN K17", "set_property -dict { PACKAGE_PIN K17").replace("#create_clock", "create_clock")
+    xr = xr.replace("#set_property -dict { PACKAGE_PIN G15  IOSTANDARD LVCMOS33 } [get_ports { sw[0] }]", "set_property -dict { PACKAGE_PIN G15  IOSTANDARD LVCMOS33 } [get_ports { rst_n }]")
+    for i, q in enumerate(("M14", "M15", "G14", "D18")):
+        xr = xr.replace(f"#set_property -dict {{ PACKAGE_PIN {q}", f"set_property -dict {{ PACKAGE_PIN {q}")
+    pr = dict(bloques=["pines", "cuenta"], propios={"cuenta": {}}, conexiones=[], fuentes={"cuenta": {"cuenta.vhd": vr}, "pines": {"zybo.xdc": xr}}, instrumentos=dict(ms=0.55, sw=1))
+    r = corre("solo PL con K17", pr); s = r["trazas"]["senales"]
+    assert r["ok"] and r["solo_pl"] and r["trazas"]["fclk"] == 125_000_000 and "clk" not in s and "rst_n" in s, (r["mensajes"], s)
+    li = [s.index(f"led{i}") for i in range(4)]; fin = sum((r["trazas"]["digital"][-1][1] >> k & 1) << i for i, k in enumerate(li))
+    assert fin == 5 and not any(m["nivel"] != "info" and m["origen"] in ("XDC", "Diagrama") for m in r["mensajes"]), (fin, r["mensajes"])
+    r = corre("solo PL sin K17", {**pr, "fuentes": {**pr["fuentes"], "pines": {"zybo.xdc": xr.replace("set_property -dict { PACKAGE_PIN K17", "#set_property -dict { PACKAGE_PIN K17")}}})
+    assert not r["ok"] and any("K17" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+    print("    proyecto solo de PL: reloj de 125 MHz en K17, LEDs", fin)
+    ej = cat["ejemplos"]["hb5"]["proyecto"]; ph = dict(bloques=ej["bloques"], propios={"mot": {}}, fuentes=ej["fuentes"], conexiones=[], banco=ej["banco"], instrumentos=ej["ins"])
+    t = time.time(); r = corre("ejemplo del HB5", ph); dt = time.time() - t; s = r["trazas"]["senales"]; mt = r["trazas"]["motor"]
+    li = [s.index(f"led{i}") for i in range(8)]; v = sum((r["trazas"]["digital"][-1][1] >> k & 1) << i for i, k in enumerate(li))
+    assert r["ok"] and r["solo_pl"] and 23 <= v <= 27 and 255 < mt[-1][1] < 275 and not any("HB5" in m["texto"] for m in r["mensajes"]), (v, mt[-1], r["mensajes"])
+    rev = {**ph, "instrumentos": {**ph["instrumentos"], "btn": [[150, 300], None, None, None]}}
+    r = corre("HB5 invirtiendo con cuidado", rev); assert r["trazas"]["motor"][-1][1] < -200 and not any("HB5" in m["texto"] for m in r["mensajes"]), (r["trazas"]["motor"][-1], r["mensajes"])
+    mal = {**rev, "fuentes": {**rev["fuentes"], "mot": {"hb5_demo.vhd": rev["fuentes"]["mot"]["hb5_demo.vhd"].replace("SEGURO  : boolean := true", "SEGURO  : boolean := false")}}}
+    r = corre("HB5 cambiando DIR con EN a 1", mal); assert any("DIR ha cambiado" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+    print(f"    ejemplo del HB5: {v} pulsos en 0,1 s, {mt[-1][1]:.0f} rpm; 300 ms en {dt:.1f} s")
+
+    # Guías: el proyecto de partida de cada una (enunciados/<id>.json), completado con la solución del profesor
+    # (soluciones/guias/<id>: sus .vhd, main.c y zybo.xdc), y lo que promete el enunciado.
+    import json, importlib.util
+    _sp = importlib.util.spec_from_file_location("partidas", motor.AQUI / "soluciones" / "guias" / "partidas.py"); PG = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(PG)
+    def guia(gid, **ins):
+        g = json.loads((motor.AQUI / "enunciados" / f"{gid}.json").read_text(encoding="utf-8")); d = motor.AQUI / "soluciones" / "guias" / gid
+        fu = {k: dict(v) for k, v in g["fuentes"].items()}
+        for b in g.get("propios", {}):
+            fu[b] = {x.name: x.read_text(encoding="utf-8") for x in d.glob("*.vhd")}
+        if (d / "main.c").exists(): fu["ps7"] = {"main.c": (d / "main.c").read_text(encoding="utf-8")}
+        fu["pines"] = {"zybo.xdc": (d / "zybo.xdc").read_text(encoding="utf-8")}
+        return dict(bloques=g["bloques"], propios={b: {} for b in g.get("propios", {})}, fuentes=fu, conexiones=g["conexiones"], banco=g["banco"], instrumentos={**g["ins"], **ins})
+    def bus(r, n, w, k=-1):
+        s_ = r["trazas"]["senales"]; return sum((r["trazas"]["digital"][k][1] >> s_.index(f"{n}{i}") & 1) << i for i in range(w))
+    SEG7 = {0x3F: 0, 0x06: 1, 0x5B: 2, 0x4F: 3, 0x66: 4, 0x6D: 5, 0x7D: 6, 0x07: 7, 0x7F: 8, 0x6F: 9, 0x77: 10, 0x7C: 11, 0x39: 12, 0x5E: 13, 0x79: 14, 0x71: 15}
+    def ssd(r, ult=40, seg="seg", c="c"):
+        """Cifra que se ve en cada dígito (C = 1 y C = 0) en los últimos cambios de la traza."""
+        s_ = r["trazas"]["senales"]; v = {}
+        for _, d in r["trazas"]["digital"][-ult:]:
+            v[d >> s_.index(c) & 1] = SEG7.get(sum((d >> s_.index(f"{seg}{i}") & 1) << i for i in range(7)))
+        return v
+    def ok(r, cond, *x):
+        assert r["ok"] and cond, (x, [m for m in r["mensajes"] if m["nivel"] == "error"])
+    h1 = guia("20-h1-8ld")
+    r = corre("guía H1, contador", {**h1, "instrumentos": {**h1["instrumentos"], "ms": 2.05, "sw": 0}}); ok(r, bus(r, "ld", 8) == 20, bus(r, "ld", 8))
+    r = corre("guía H1, vaivén", {**h1, "instrumentos": {**h1["instrumentos"], "ms": 0.75, "sw": 1}}); ok(r, bus(r, "ld", 8) == 128, bus(r, "ld", 8))
+    r = corre("guía H1, vuelta", {**h1, "instrumentos": {**h1["instrumentos"], "ms": 1.45, "sw": 1}}); ok(r, bus(r, "ld", 8) == 1, bus(r, "ld", 8))
+    p1 = guia("20-h1-8ld"); p1["fuentes"]["pines"]["zybo.xdc"] = PG.xdc(PG.vec("jc", "ld", 8), reloj=False)
+    p1["fuentes"]["luces"] = {"luces.vhd": "library ieee;\nuse ieee.std_logic_1164.all;\nentity luces is\n  port (ld : out std_logic_vector(7 downto 0));\nend luces;\narchitecture rtl of luces is\nbegin\n  ld <= \"10100101\";\nend rtl;\n"}
+    r = corre("guía H1, paso 1 sin reloj", p1); ok(r, bus(r, "ld", 8) == 0xA5)
+    print("    guía H1 (8LD): contador 20 a 2,05 ms; vaivén LD7 a 0,75 ms y LD0 a 1,45 ms; paso 1 sin reloj")
+    h2 = guia("21-h2-entradas")
+    r = corre("guía H2, antirrebote", h2); ok(r, bus(r, "ld", 8) == 0x11, hex(bus(r, "ld", 8)))
+    sin = guia("21-h2-entradas"); sin["fuentes"]["entradas"]["entradas.vhd"] = sin["fuentes"]["entradas"]["entradas.vhd"].replace("ESTABLE : natural := 62_500", "ESTABLE : natural := 1")
+    r = corre("guía H2, sin antirrebote", sin); n_reb = bus(r, "ld", 8) & 15; ok(r, n_reb > 1, n_reb)
+    print(f"    guía H2 (SWT y BTN): 1 pulsación con antirrebote; sin él cuenta {n_reb}; Pmod BTN 1")
+    h3 = guia("22-h3-ssd1")
+    r = corre("guía H3", h3); ok(r, ssd(r) == {1: 5}, ssd(r))
+    r = corre("guía H3, BTN0", {**h3, "instrumentos": {**h3["instrumentos"], "sw": 10, "btn": [[0, 2], None, None, None]}}); ok(r, ssd(r, 1) == {0: 10}, ssd(r))
+    h4 = guia("23-h4-ssd2")
+    r = corre("guía H4", {**h4, "instrumentos": {**h4["instrumentos"], "ms": 12.25}}); ok(r, ssd(r) == {1: 2, 0: 4}, ssd(r))
+    print("    guía H3 (un dígito): 5 con C = 1 y A con C = 0; guía H4 (dos dígitos): 24 a 12,25 ms")
+    def con(p, **ins): return {**p, "instrumentos": {**p["instrumentos"], **ins}}
+    h5 = guia("24-h5-enc")
+    r = corre("guía H5, horario", h5); ok(r, bus(r, "ld", 8) == 5, bus(r, "ld", 8))
+    r = corre("guía H5, antihorario con SWT", con(h5, enc=dict(giro=[1, 9, -3], btn=None, sw=1))); ok(r, bus(r, "ld", 8) == 256 - 12, bus(r, "ld", 8))
+    r = corre("guía H5, BTN a cero", con(h5, enc=dict(giro=[1, 5, 5], btn=[6, 7], sw=0))); ok(r, bus(r, "ld", 8) == 0, bus(r, "ld", 8))
+    print("    guía H5 (ENC): +5, -12 con SWT y 0 con el pulsador")
+    r = corre("guía H6", guia("25-h6-kypd1")); ok(r, ssd(r) == {1: 5}, ssd(r))
+    r = corre("guía H6, tecla E", con(guia("25-h6-kypd1"), kypd={"E": [1, 2.5]})); ok(r, ssd(r) == {1: 14}, ssd(r))
+    r = corre("guía H7", guia("26-h7-kypd2")); ok(r, ssd(r) == {1: 4, 0: 2}, ssd(r))
+    print("    guía H6 (KYPD): 5 y E; guía H7: «42» tecleado")
+    h8 = guia("27-h8-hb5-pwm")
+    r = corre("guía H8", h8); mt = r["trazas"]["motor"]; ok(r, 255 < mt[-1][1] < 275 and not any("DIR" in m["texto"] for m in r["mensajes"]), mt[-1])
+    r = corre("guía H8, invierte", con(h8, btn=[[150, 300], None, None, None])); ok(r, r["trazas"]["motor"][-1][1] < -200 and not any("DIR" in m["texto"] for m in r["mensajes"]), r["trazas"]["motor"][-1])
+    r = corre("guía H9", guia("28-h9-hb5-vel")); v9 = bus(r, "ld", 8); ok(r, 22 <= v9 <= 26, v9, r["trazas"]["motor"][-1])
+    print(f"    guía H8 (HB5 PWM): {mt[-1][1]:.0f} rpm e invierte sin avisos; guía H9: {v9} pulsos en 0,1 s con consigna 24, {r['trazas']['motor'][-1][1]:.0f} rpm")
+    r = corre("guía H10", guia("29-h10-da2-fijo")); da = r["trazas"]["dac"][-1]; ok(r, abs(da[1] - 1.65) < 0.02 and abs(da[2] - 1.65) < 0.02 and not any("DA2" in m["texto"] for m in r["mensajes"]), da, r["mensajes"])
+    r = corre("guía H11", guia("30-h11-da2-ondas")); oa = [x[1] for x in r["trazas"]["dac"][20:]]; ob = [x[2] for x in r["trazas"]["dac"][20:]]
+    ok(r, max(oa) > 3.1 and min(oa) < 0.1 and max(ob) > 3.1 and min(ob) < 0.2 and not any("DA2" in m["texto"] for m in r["mensajes"]), (max(oa), min(oa), max(ob), min(ob)), r["mensajes"])
+    h12 = guia("31-h12-ad1")
+    r = corre("guía H12, A0", h12); a0 = bus(r, "ld", 8); ok(r, abs(a0 - 77) <= 1 and not any("AD1" in m["texto"] for m in r["mensajes"]), a0, r["mensajes"])
+    r = corre("guía H12, A1", con(h12, sw=1)); a1 = bus(r, "ld", 8); ok(r, abs(a1 - 155) <= 1, a1)
+    print(f"    guía H10 (DA2): {da[1]:.3f} V con SW = 8; guía H11: sierra y triángulo; guía H12 (AD1): {a0} y {a1} con 1 y 2 V")
+    r = corre("guía H13", guia("32-h13-cls")); cl = r["trazas"]["cls"]; ok(r, cl and cl[-1][2:] == ["Hola, ZyboLab   ", "SW = 0101       "] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
+    def filas(r):
+        ol = r["trazas"]["oled"]; return ol, [bin(int(ol[-1][2][y * 32:(y + 1) * 32], 16))[2:].zfill(128) for y in range(32)]
+    r = corre("guía H14", guia("33-h14-oled1")); ol, fi = filas(r)
+    ok(r, ol[-1][1] & 1 and all(f == "1" * 128 for f in fi) and r["protocolo"]["OLED"]["tramas"] == 13 and not any("OLED" in m["texto"] for m in r["mensajes"]), ol[-1][:2], r["mensajes"])
+    r = corre("guía H15", guia("34-h15-oled2")); ol, fi = filas(r)
+    ok(r, ol[-1][1] & 1 and all(f == "1" * 32 + "0" * 64 + "1" * 32 for f in fi) and r["protocolo"]["OLED"]["tramas"] == 20 + 512 and not any("OLED" in m["texto"] for m in r["mensajes"]), fi[0], r["mensajes"])
+    print("    guía H13 (CLS): saludo y SW; guía H14 (OLED): todo encendido; guía H15: franjas 1 y 4 con SW = 1001")
+    # Itinerario de software: el AXI GPIO cerrado; las salidas son gpio_o0..7 y las entradas gpio_i0..7
+    def cambios(r, n):
+        s_ = r["trazas"]["senales"]; k = s_.index(n); out, ant = [], None
+        for t, d in r["trazas"]["digital"]:
+            if (d >> k & 1) != ant: ant = d >> k & 1; out.append((t, ant))
+        return out
+    s1 = guia("40-s1-uart"); s1["uart_rx"] = dict(texto="ab", ms=1)
+    r = corre("guía S1", s1); ok(r, "Hola, ZyboLab" in r["uart"] and "Tecla 1: A (97)" in r["uart"] and "Tecla 2: B (98)" in r["uart"], r["uart"])
+    r = corre("guía S2", guia("41-s2-gpio")); ok(r, bus(r, "gpio_o", 8) == 0x25, hex(bus(r, "gpio_o", 8)))
+    r = corre("guía S3", guia("42-s3-temporizador")); c0 = [t for t, v in cambios(r, "gpio_o1") if v]
+    ok(r, len(c0) >= 2 and abs((c0[1] - c0[0]) / 50 - 4000) < 20 and "vuelta: 3999 us" in r["uart"], c0, r["uart"])
+    print(f"    guía S1 (UART): eco; guía S2 (GPIO): 0x25; guía S3 (temporizador): vuelta de {(c0[1] - c0[0]) / 50:.0f} us")
+    s4 = guia("43-s4-botones")
+    r = corre("guía S4", s4); ok(r, bus(r, "gpio_o", 8) == 1, bus(r, "gpio_o", 8))
+    ing = guia("43-s4-botones"); ing["fuentes"]["ps7"]["main.c"] = ing["fuentes"]["ps7"]["main.c"].replace("#define ESTABLES 10", "#define ESTABLES 1")
+    r = corre("guía S4 sin antirrebote", ing); n4 = bus(r, "gpio_o", 8); ok(r, n4 > 1, n4)
+    r = corre("guía S5", guia("44-s5-ssd")); ok(r, ssd(r, 20, "gpio_o", "gpio_o7") == {1: 1, 0: 2}, ssd(r, 20, "gpio_o", "gpio_o7"))
+    r = corre("guía S6", guia("45-s6-interrupciones")); p6 = bus(r, "gpio_o", 4); l7 = len(cambios(r, "gpio_o7")) - 1
+    ok(r, p6 == 2 and 4 <= l7 <= 6, p6, l7)
+    print(f"    guía S4 (antirrebote): 1 pulsación; sin él, {n4}; guía S5 (SSD): «12»; guía S6 (interrupciones): 2 pulsaciones y LD7 cambia {l7} veces")
+    r = corre("guía S7", guia("46-s7-kypd")); ok(r, r["uart"].count("Tecla 5") == 1 and r["uart"].count("Tecla C") == 1 and bus(r, "gpio_o", 8) >> 4 == 12, r["uart"])
+    r = corre("guía S8", guia("47-s8-enc")); ok(r, bus(r, "gpio_o", 8) == 5, bus(r, "gpio_o", 8))
+    s9 = guia("48-s9-menu"); s9["uart_rx"] = dict(texto="13sx", ms=1)
+    r = corre("guía S9", s9); ok(r, bus(r, "gpio_o", 7) == 0b1010 and "SW = 5" in r["uart"] and "Orden desconocida: x" in r["uart"] and len(cambios(r, "gpio_o7")) > 2, r["uart"])
+    print("    guía S7 (KYPD): 5 y C una vez; guía S8 (ENC): 5; guía S9 (menú): LEDs 1 y 3, SW = 5")
+    r = corre("guía S10", guia("49-s10-cls")); cl = r["trazas"]["cls"]
+    ok(r, cl and cl[-1][2:] == ["Hola, ZyboLab   ", "SW = 0101       "] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
+    r = corre("guía S11", guia("50-s11-hb5")); en = cambios(r, "gpio_o1"); alto = sum(b[0] - a[0] for a, b in zip(en, en[1:]) if a[1]); total = en[-1][0] - en[1][0]
+    ok(r, 0.5 < alto / total < 0.62 and r["trazas"]["motor"][-1][1] > 20 and not any("DIR" in m["texto"] for m in r["mensajes"]), alto / total, r["trazas"]["motor"][-1])
+    print(f"    guía S10 (CLS por software): saludo y SW; guía S11 (PWM por software): ciclo de trabajo {alto / total:.2f}, {r['trazas']['motor'][-1][1]:.0f} rpm a los 10 ms")
+    # Itinerario mixto: periférico propio con la plantilla AXI de Vivado; los puertos externos se llaman <puerto>_0
+    r = corre("guía M2", guia("60-m2-ssd")); ok(r, ssd(r, 20, "seg_0", "c_0") == {1: 4, 0: 2}, ssd(r, 20, "seg_0", "c_0"))
+    print("    guía M2 (periférico del SSD): «42»")
+    r = corre("guía M3", guia("61-m3-enc")); ok(r, r["uart"].count("cuenta = ") == 5 and "cuenta = 5" in r["uart"], r["uart"])
+    r = corre("guía M3, antihorario", con(guia("61-m3-enc"), enc=dict(giro=[1, 9, -2], btn=None, sw=0))); ok(r, "cuenta = -2" in r["uart"], r["uart"])
+    r = corre("guía M7", guia("62-m7-cls")); cl = r["trazas"]["cls"]
+    ok(r, "Enviado" in r["uart"] and cl and cl[-1][2:] == ["Hola, ZyboLab   ", "FIFO de 16 bytes"] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
+    r = corre("guía M9", guia("64-m9-oled")); ol, fi = filas(r)
+    ok(r, "Imagen enviada" in r["uart"] and ol[-1][1] & 1 and fi[0] == fi[31] == "1" * 128 and all(f[0] == f[-1] == "1" for f in fi) and not any("OLED" in m["texto"] for m in r["mensajes"]), fi[:2], r["mensajes"])
+    print("    guía M3 (ENC con interrupción): 5 avisos y -2; guía M7 (CLS con FIFO): dos líneas; guía M9 (OLED): marco")
+    # M8: el motor tarda en coger velocidad; 30 tramos de 10 ms en la misma sesión de Renode
+    import sesion
+    m8 = guia("63-m8-hb5"); t = time.time(); r = sesion.inicia(m8); assert r["ok"], r["mensajes"]
+    for _ in range(29):
+        r = sesion.avanza(m8); assert r["ok"], r["mensajes"]
+    sesion.cierra(); v8 = r["trazas"]["motor"][-1][1]
+    assert 235 < v8 < 265 and not any("DIR" in m["texto"] for m in r["mensajes"]), (v8, r["uart"][-200:])
+    print(f"    guía M8 (HB5 con PI): {v8:.0f} rpm con consigna 250 a los 300 ms ({time.time() - t:.0f} s)")
+    # Simulación continua: Renode sigue abierto, el terminal es interactivo y SW/generador cambian en vivo
+    import sesion
+    p = proy(True); p["fuentes"]["ps7"] = dict(menu); p["instrumentos"]["ms"] = 1.5
+    t = time.time(); r1 = sesion.inicia(p); t1 = time.time() - t
+    assert r1["ok"] and r1["sesion"] and "> " in r1["uart"] and r1["trazas"]["c0"] == 0, (r1["uart"], r1["mensajes"])
+    p["uart_rx"] = dict(texto="5", ms=0); t = time.time(); r2 = sesion.avanza(p); t2 = time.time() - t
+    assert r2["ok"] and "PERIODO=" in r2["uart"] and "Practica" not in r2["uart"] and abs(r2["t0"] - 1.5) < 0.01 and r2["trazas"]["c0"] >= 75000 - 2500, (r2["uart"], r2.get("t0"), r2["trazas"]["c0"])
+    p["uart_rx"] = dict(texto="1", ms=0); r3 = sesion.avanza(p); assert r3["ok"] and "A0 (mV)" in r3["uart"] and abs(r3["t1"] - 4.5) < 0.01, r3["uart"]
+    print(f"    sesión: primer tramo {t1:.1f} s, siguientes {t2:.1f} s; t1={r3['t1']:.2f} ms")
+    pl = dict(bloques=["ps7", "axi_leds", "pines"], conexiones=[["ps7.M_AXI", "axi_leds.S_AXI"], ["axi_leds.PLACA", "pines.GPIO"]], instrumentos=dict(sw=5, ms=0.5),
+              fuentes=dict(axi_leds={**cat["plantillas"]["axi_leds"], **cat["soluciones"]["axi_leds"]}, pines={"zybo.xdc": x},
+                           ps7={"main.c": '#include "xparameters.h"\n#include "xil_io.h"\nint main(void){while(1){u32 v=Xil_In32(XPAR_AXI_LEDS_0_S_AXI_BASEADDR+4);Xil_Out32(XPAR_AXI_LEDS_0_S_AXI_BASEADDR,v&15);}}\n'}))
+    r = sesion.inicia(pl); k = r["trazas"]["senales"].index("led0"); assert r["ok"] and r["trazas"]["digital"][-1][1] >> k & 15 == 5, r["mensajes"]
+    pl["instrumentos"]["sw"] = 10; r = sesion.avanza(pl); assert r["ok"] and r["trazas"]["digital"][-1][1] >> k & 15 == 10, r["trazas"]["digital"][-3:]
+    pl["fuentes"]["ps7"]["main.c"] += "\n"; r = sesion.avanza(pl); assert any("empezar de nuevo" in m["texto"] for m in r["mensajes"])
+    assert sesion.para()["ok"] and not sesion.avanza(pl)["sesion"]
+    # botones sujetos en vivo (Continuo): Pmod BTN0 es el bit 4 de la máscara
+    pv = {**pp, "instrumentos": dict(ms=0.2, psw=0, pbtn=[None] * 4)}; r = sesion.inicia(pv); s = r["trazas"]["senales"]; k0 = s.index("l_00")
+    assert r["ok"] and not r["trazas"]["digital"][-1][1] >> k0 & 1
+    assert sesion.pulsa({"mascara": 1 << 4})["ok"]; r = sesion.avanza(pv); assert r["ok"] and r["trazas"]["digital"][-1][1] >> k0 & 1, r["mensajes"]
+    sesion.pulsa({"mascara": 0}); r = sesion.avanza(pv); assert r["ok"] and not r["trazas"]["digital"][-1][1] >> k0 & 1
+    try: sesion.pulsa({"mascara": -1}); raise SystemExit("debía rechazarse")
+    except motor.ErrorProyecto: pass
+    sesion.para(); print("    botón sujeto en vivo: correcto")
+    print("    sesión: interruptores en vivo y aviso de cambios correctos")
+    # Depuración: puntos de parada en el C con GDB y el tiempo congelado en la parada
+    p = proy(True); p["fuentes"]["ps7"] = dict(menu); p["instrumentos"]["ms"] = 1
+    dep = lambda bps, acc="seguir", ex=(): dict(activa=True, puntos={"main.c": bps}, accion=acc, expresiones=list(ex))
+    p["depuracion"] = dep([117]); t = time.time(); r = sesion.inicia(p)
+    assert r["ok"] and r["depura"] and r["parada"] is None and "> " in r["uart"], (r["mensajes"], r.get("parada"))
+    abiertos = [l.split()[1] for f in ("/proc/net/tcp", "/proc/net/tcp6") if os.path.exists(f) for l in open(f).read().splitlines()[1:]
+                if l.split()[1].endswith(":0D05") and l.split()[3] == "0A" and l.split()[1].split(":")[0] not in ("0100007F", "0000000000000000FFFF00000100007F")]
+    assert not abiertos, f"el puerto GDB escucha fuera de 127.0.0.1: {abiertos}"
+    print(f"    depuración: arranque {time.time()-t:.1f} s ({'espacio de red propio' if sesion.red_propia() else 'solo_local.so'}; puerto solo en local)")
+    p["uart_rx"] = dict(texto="5", ms=0); r = sesion.avanza(p); q = r["parada"]
+    assert r["ok"] and q and q["motivo"] == "punto" and q["linea"] == 117 and q["funcion"] == "main", q
+    assert any(v["nombre"] == "c" and "53" in v["valor"] for v in q["variables"]), q["variables"]
+    p["uart_rx"] = None; p["depuracion"] = dep([117, 100]); r = sesion.avanza(p); q = r["parada"]
+    assert q and q["linea"] == 100 and [f["funcion"] for f in q["pila"][:2]] == ["registros", "main"], q
+    p["depuracion"] = dep([117, 100], "paso", ["*(volatile unsigned int*)0x43C00004", "f(1)", "c"]); r = sesion.avanza(p); q = r["parada"]
+    assert q and q["motivo"] == "paso" and q["linea"] == 102 and "PERIODO=500" in r["uart"], (q, r["uart"])
+    assert q["expresiones"][0].get("valor") == "500" and "error" in q["expresiones"][1] and "error" in q["expresiones"][2], q["expresiones"]
+    p["depuracion"] = dep([117, 100], "ver", ["1+2"]); r = sesion.avanza(p); assert r["parada"]["linea"] == 102 and r["parada"]["expresiones"][0]["valor"] == "3", r["parada"]
+    p["depuracion"] = dep([117, 100], "sale"); r = sesion.avanza(p); q = r["parada"]
+    assert q and q["motivo"] == "sale" and q["funcion"] == "main", q
+    t1 = r["t1"]; p["depuracion"] = dep([]); r = sesion.avanza(p)
+    assert r["ok"] and r["parada"] is None and "Ver los registros" in r["uart"] and r["t1"] > t1, (r.get("parada"), r["uart"])
+    p["depuracion"] = dep([117]); p["uart_rx"] = dict(texto="9", ms=0); r = sesion.avanza(p); q = r["parada"]
+    assert q and q["linea"] == 117 and any(v["nombre"] == "c" and "57" in v["valor"] for v in q["variables"]), q
+    sesion.para()
+    print(f"    depuración: parada, paso, salida, expresiones y puntos nuevos entre tramos correctos (t={r['t1']:.2f} ms)")
+    i = motor.interfaz({"AXI_AD1_0.vhd": sol["axi_ad1"]["axi_ad1.vhd"], "ad1_ctrl.vhd": sol["axi_ad1"]["ad1_ctrl.vhd"], "tb.vhd": "entity tb is end;\narchitecture a of tb is begin u: entity work.axi_ad1; end;"})
+    assert i["ok"] and i["superiores"] == ["axi_ad1"] and i["componentes"][0]["axi"] == "S_AXI" and ["irq", "out", 1] in i["componentes"][0]["puertos"], i
+    for mal in (dict(bloques=["x"]), dict(bloques=["ps7"], fuentes=dict(ps7={"../a.c": ""})), dict(bloques=["ps7"], conexiones=[["ps7.M_AXI", "x.y"]]),
+                dict(bloques=["ps7", "sistema"], propios={"sistema": {}}), dict(bloques=["ps7", "a"], propios={"a": {}}, fuentes={"a": {"../x.vhd": ""}})):
+        try: motor.simula(mal); raise SystemExit("debía rechazarse")
+        except motor.ErrorProyecto as e: print("    rechazado:", e)
+    print("TODO OK")

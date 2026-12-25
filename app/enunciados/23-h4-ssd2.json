@@ -1,0 +1,58 @@
+{
+ "bloques": [
+  "pines",
+  "dos_digitos"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "ssd"
+ ],
+ "propios": {
+  "dos_digitos": {
+   "top": "dos_digitos",
+   "axi": false,
+   "puertos": [
+    [
+     "seg",
+     "out",
+     7
+    ],
+    [
+     "c",
+     "out",
+     1
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "dos_digitos": {
+   "dos_digitos.vhd": "-- Guía H4: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity dos_digitos is\n  port (seg : out std_logic_vector(6 downto 0);\n        c : out std_logic);\nend dos_digitos;\n\narchitecture rtl of dos_digitos is\nbegin\n  -- completar\n  seg <= (others => '0');\n  c <= '0';\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "ssd": "JC.1"
+ },
+ "bdir": {
+  "ssd": true
+ },
+ "ins": {
+  "ms": 12,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null
+  ]
+ }
+}

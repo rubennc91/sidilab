@@ -1,0 +1,6 @@
+herramientas
+spike
+**/.cache
+**/__pycache__
+reparto
+*.zip

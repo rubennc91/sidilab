@@ -1,0 +1,83 @@
+{
+ "bloques": [
+  "pines",
+  "oled_enciende"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "oled"
+ ],
+ "propios": {
+  "oled_enciende": {
+   "top": "oled_enciende",
+   "axi": false,
+   "puertos": [
+    [
+     "cs",
+     "out",
+     1
+    ],
+    [
+     "sdin",
+     "out",
+     1
+    ],
+    [
+     "sclk",
+     "out",
+     1
+    ],
+    [
+     "dc",
+     "out",
+     1
+    ],
+    [
+     "res",
+     "out",
+     1
+    ],
+    [
+     "vbatc",
+     "out",
+     1
+    ],
+    [
+     "vddc",
+     "out",
+     1
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "oled_enciende": {
+   "oled_enciende.vhd": "-- Guía H14: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity oled_enciende is\n  port (cs : out std_logic;\n        sdin : out std_logic;\n        sclk : out std_logic;\n        dc : out std_logic;\n        res : out std_logic;\n        vbatc : out std_logic;\n        vddc : out std_logic);\nend oled_enciende;\n\narchitecture rtl of oled_enciende is\nbegin\n  -- completar\n  cs <= '0';\n  sdin <= '0';\n  sclk <= '0';\n  dc <= '0';\n  res <= '0';\n  vbatc <= '0';\n  vddc <= '0';\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "oled": "JC.1"
+ },
+ "bdir": {
+  "oled": true
+ },
+ "ins": {
+  "ms": 3,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null
+  ]
+ }
+}

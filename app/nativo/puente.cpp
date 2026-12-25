@@ -1,0 +1,155 @@
+// Une Renode (PS) con el VHDL verilado (PL), los Pmod virtuales y los instrumentos.
+// generado.h lo escribe motor.py a partir del diagrama. La configuracion que no exige recompilar va en conf.txt.
+#include <verilated.h>
+#include "Vsistema.h"
+#include "ila.h"
+#include "pmods.h"
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sys/stat.h>
+// Con -DSOLO se compila sin Renode: un programa que mueve el reloj él solo (diseños en los que la PS no habla con la PL).
+#ifndef SOLO
+#include "src/renode_bus.h"
+#include "src/buses/axilite.h"
+static RenodeAgent* ag;
+#endif
+static Vsistema* t; static uint64_t cyc;
+static const double VDD=3.3;
+static FILE *fd,*fa,*fl; static unsigned prev=~0u; static uint8_t sin_irq=0;
+struct Bus { uint64_t base; uint8_t *awvalid,*awready,*wvalid,*wready,*wstrb,*bvalid,*bready,*bresp,*arvalid,*arready,*rvalid,*rready,*rresp; uint16_t *awaddr,*araddr; uint32_t *wdata,*rdata; };   // direcciones de 16 bits: 64 KB por IP, como en el Address Editor
+#define BUS(b,p) {b,&t->p##_awvalid,&t->p##_awready,&t->p##_wvalid,&t->p##_wready,&t->p##_wstrb,&t->p##_bvalid,&t->p##_bready,&t->p##_bresp,&t->p##_arvalid,&t->p##_arready,&t->p##_rvalid,&t->p##_rready,&t->p##_rresp,&t->p##_awaddr,&t->p##_araddr,&t->p##_wdata,&t->p##_rdata}
+#include "generado.h"   // FCLK_HZ, MAPA(), DIGITALES(), IRQS, HAY_AD1, HAY_DA2, HAY_LEDS
+static const double FCLK=FCLK_HZ;
+static Bus mapa[16]; static int nbus;
+// Forma de onda: 0 continua, 1 seno, 2 cuadrada, 3 rampa, 4 ruido. La interfaz usa las mismas formulas (web/instrumentos.js).
+struct Canal { int forma; double f,a,o,d,ph; double v(double s) const { double x=f*s+ph/360; x-=std::floor(x);
+  switch(forma){ case 1: return o+a*std::sin(2*M_PI*x); case 2: return o+(x<d?a:-a); case 3: return o+a*(x<d ? -1+2*x/d : 1-2*(x-d)/(1-d));
+    case 4: { double h=std::sin(std::fmod(std::floor(s*1e6),1e5)*12.9898)*43758.5453; return o+a*(2*(h-std::floor(h))-1); } default: return o; } } };
+// src: -1 al aire, 0/1 generador, 2/3 DA2. pin[]: que bit de DIGITALES() llega a CS, SCLK del AD1 y a SYNC, SCLK, DINA, DINB del DA2 (-1: nada)
+// ent[]: que llega a cada entrada de la FPGA: 0 nada, 1-4 SW, 5-8 BTN, 10-11 D0 y D1 del AD1, 20-23 Pmod SWT, 24-27 Pmod BTN,
+//   30-33 filas ROW4-ROW1 del KYPD, 34-37 A, B, BTN y SWT del ENC, 40 MISO del CLS, 44-45 SA y SB del HB5
+static struct { int reb=0; Canal g[2]; int src[2]={-1,-1}; int sw=0; double btn[4][2]={}; int pin[6]={-1,-1,-1,-1,-1,-1}; int nent=0; int ent[256][2]={}; int psw=0; double pbtn[4][2]={};
+  int kcol[4]={-1,-1,-1,-1}; double kyp[16][2]={}; double gir[3]={}; double ebtn[2]={}; int esw=0;
+  int cls[3]={-1,-1,-1};
+  int ole[7]={-1,-1,-1,-1,-1,-1,-1};
+  int hb5[2]={-1,-1};   // HB5: DIR y EN   // OLED: CS, SDIN, SCLK, D/C, RES, VBATC y VDDC   // bits de DIGITALES() que llegan a SS, MOSI y SCK del CLS
+  unsigned viv=0;   // botones sujetos en vivo: bits 0-3 BTN, 4-7 Pmod BTN, 8-23 teclas del KYPD, 24 BTN del ENC
+} C;
+static Ad7476a a0,a1;
+// ILA: cambios de cada sonda en ila.csv; transacciones AXI en axi.csv
+static FILE *fi=nullptr,*fx=nullptr; static uint64_t ilap[NILA>0?NILA:1];
+// Sesión continua: motor/sesion.py cambia interruptores y generador escribiendo vivo.txt entre tramos
+static struct timespec vt{}; static void vivo();
+static Dac121s101 da,db;
+struct Vigia { const char* n; double fmax; bool cs=1,ck=1; long ult=-1; int k=0; long tramas=0,cortas=0,rapidas=0; double fsclk=0;
+  void step(bool ncs,bool nck){ if(cs&&!ncs){k=0;ult=-1;tramas++;} if(!cs&&ck&&!nck){ k++; if(ult>=0){ double f=FCLK/(cyc-ult); if(f>fsclk) fsclk=f; if(f>fmax) rapidas++; } ult=cyc; } if(!cs&&ncs&&k<16) cortas++; cs=ncs; ck=nck; }
+  void informe(FILE* f){ fprintf(f,"PROTO,%s,%ld,%ld,%ld,%.0f\n",n,tramas,cortas,rapidas,fsclk);} };
+static Vigia v1{"AD1",20e6}, v2{"DA2",30e6};
+// CLS: bytes recibidos, bytes cortados por SS y SCK más rápido de lo que admite (625 kHz, margen prudente)
+static Cls cl; static FILE* fc=nullptr; static long cl_ult=-1,cl_rap=0; static double cl_f=0; static bool cl_ck=0; static const double CLS_FMAX=625e3;   // margen prudente: el ATmega48 admite hasta fosc/4 como esclavo, pero el firmware no está documentado
+// OLED: la imagen se escribe en oled.csv como mucho cada 0,2 ms (una pantalla entera son 512 bytes)
+static Oled ol; static FILE* fo=nullptr; static long ol_ult=-1,ol_rap=0; static uint64_t ol_esc=0; static double ol_f=0; static bool ol_ck=0,ol_vis=0,ol_pend=0; static const double OLED_FMAX=10e6;
+static void oled_informe(FILE* f){ if(C.ole[0]>=0||C.ole[2]>=0) fprintf(f,"PROTO,OLED,%ld,%ld,%ld,%.0f\nOLEDX,%ld,%ld,%ld\n",ol.bytes,ol.cortos,ol_rap,ol_f,ol.sin_vdd,ol.mal_on,ol.nosim); }
+static void oled_escribe(){ static char a[1100]; char e[1100]; ol.imagen(e,ol_vis); int b=ol_vis|ol.contraste<<1; static int ab=-1;
+  if(b!=ab||strcmp(a,e)){ ab=b; strcpy(a,e); fprintf(fo,"%lu,%d,%s\n",(unsigned long)cyc,b,e); } ol_pend=0; ol_esc=cyc; }
+// HB5 y motor: velocidad (rpm del eje de salida) y ángulo en motor.csv cada 0,1 ms si cambian
+static Motor mo; static FILE* fm=nullptr;
+static void hb5_informe(FILE* f){ if(C.hb5[0]>=0||C.hb5[1]>=0) fprintf(f,"HB5X,%ld\n",mo.dir_en); }
+static void cls_informe(FILE* f){ if(C.cls[0]>=0||C.cls[2]>=0) fprintf(f,"PROTO,CLS,%ld,%ld,%ld,%.0f\n",cl.bytes,cl.cortos,cl_rap,cl_f); }
+static double fuente(int s,double seg){ return s<0?0 : s<2?C.g[s].v(seg) : s==2?da.v:db.v; }
+static bool patilla(int n,unsigned d,bool reposo){ return C.pin[n]<0 ? reposo : (d>>C.pin[n])&1; }
+// Devuelve si ha cambiado alguna entrada: solo entonces hace falta volver a evaluar el modelo.
+static unsigned dcur;   // salidas de la FPGA en este ciclo (para el teclado, que une filas y columnas)
+// KYPD: una fila vale 1 (pull-up) salvo que una tecla pulsada la una a una columna que la FPGA pone a 0
+static int fila(int r,double ms){ for(int c=0;c<4;c++){ const double* k=C.kyp[r*4+c]; if(((ms>=k[0]&&ms<k[1])||(C.viv>>(8+r*4+c)&1))&&C.kcol[c]>=0&&!((dcur>>C.kcol[c])&1)) return 0; } return 1; }
+// ENC: «pasos» detenciones repartidas en el giro; cada una, 4 cambios en cuadratura (A cambia antes que B en sentido horario)
+static int fase(double ms){ double a=C.gir[0],b=C.gir[1]; int n=(int)C.gir[2]; long p=ms<a||b<=a?0:ms>=b?4L*n:(long)std::floor((ms-a)/(b-a)*4*std::abs(n))*(n<0?-1:1); return (int)(((p%4)+4)%4); }
+// Rebotes de los botones de la placa (opción «rebotes»): durante 0,4 ms tras pulsar o soltar, el contacto cambia de
+// forma pseudoaleatoria cada 20 µs, cada vez con más probabilidad de quedarse en el estado nuevo. El Pmod BTN no rebota: filtra.
+static bool rebota(double ms,double t0,double t1){ bool on=ms>=t0&&ms<t1; if(!C.reb||t1<=t0) return on;
+  const double R=0.4; for(int k=0;k<2;k++){ double e=k?t1:t0; if(ms>=e&&ms<e+R){ unsigned n=(unsigned)((ms-e)*50)+(unsigned)(e*977);
+      double u=((n*2654435761u)>>12&1023)/1024.0; bool nuevo=!k; return u<(ms-e)/R?nuevo:!nuevo; } }
+  return on; }
+static int entv[256]; static bool entradas(double s){ double ms=s*1e3; bool cambia=false;
+  for(int i=0;i<C.nent;i++){ int o=C.ent[i][1],v=0; if(o>=1&&o<=4) v=(C.sw>>(o-1))&1; else if(o>=5&&o<=8) v=rebota(ms,C.btn[o-5][0],C.btn[o-5][1])||(C.viv>>(o-5)&1); else if(o==10) v=a0.sd; else if(o==11) v=a1.sd; else if(o>=20&&o<=23) v=(C.psw>>(o-20))&1; else if(o>=24&&o<=27) v=(ms>=C.pbtn[o-24][0]&&ms<C.pbtn[o-24][1])||(C.viv>>(o-20)&1); else if(o>=30&&o<=33) v=fila(33-o,ms);
+    else if(o==34){ int f=fase(ms); v=f==0||f==3; } else if(o==35) v=fase(ms)<=1; else if(o==36) v=(ms>=C.ebtn[0]&&ms<C.ebtn[1])||(C.viv>>24&1); else if(o==37) v=C.esw; else if(o==40) v=0; else if(o==44) v=mo.sa(); else if(o==45) v=mo.sb(); if(v!=entv[i]){ entv[i]=v; cambia=true; } ENTRADA(C.ent[i][0],v); } return cambia; }
+static bool hay_ad1, hay_da2, hay_cls, hay_oled, hay_hb5;   // los modelos de los Pmod solo se calculan si les llega alguna señal
+static void ev(){ t->eval();
+  if(t->zl_clk&&t->zl_rst_n){ cyc++; double s=cyc/FCLK; unsigned d=DIGITALES(); dcur=d;
+    if(hay_da2){ bool sy=patilla(2,d,1),ck=patilla(3,d,1); da.step(sy,ck,patilla(4,d,0),VDD); db.step(sy,ck,patilla(5,d,0),VDD); v2.step(sy,ck); }
+    if(hay_ad1){ bool cs=patilla(0,d,1),ck=patilla(1,d,1); a0.step(cs,ck,fuente(C.src[0],s),VDD); a1.step(cs,ck,fuente(C.src[1],s),VDD); v1.step(cs,ck); }
+    if(hay_cls){ bool ss=C.cls[0]<0?1:(d>>C.cls[0])&1, ck=C.cls[2]<0?0:(d>>C.cls[2])&1;
+      if(!ss&&!cl_ck&&ck){ if(cl_ult>=0){ double f=FCLK/(cyc-cl_ult); if(f>cl_f) cl_f=f; if(f>CLS_FMAX) cl_rap++; } cl_ult=cyc; } if(ss) cl_ult=-1; cl_ck=ck;
+      cl.step(ss,ck,C.cls[1]<0?0:(d>>C.cls[1])&1);
+      if(cl.cambio){ cl.cambio=0; static char a[80]; static int ab=-1; char e[80]; cl.estado(e); int b=cl.banderas(); if(b!=ab||strcmp(a,e)){ ab=b; strcpy(a,e); fprintf(fc,"%lu,%d,%s\n",(unsigned long)cyc,b,e); } } }
+    if(hay_oled){ auto P=[&](int i,bool r){ return C.ole[i]<0?r:(bool)((d>>C.ole[i])&1); };
+      bool cs=P(0,1),ck=P(2,0),vdd=!P(6,1),pan=!P(5,1);
+      if(!cs&&!ol_ck&&ck){ if(ol_ult>=0){ double f=FCLK/(cyc-ol_ult); if(f>ol_f) ol_f=f; if(f>OLED_FMAX) ol_rap++; } ol_ult=cyc; } if(cs) ol_ult=-1; ol_ck=ck;
+      if(!P(4,1)) ol.reinicia(); else ol.step(cs,ck,P(1,0),P(3,0),vdd,pan);
+      bool vis=ol.visible(vdd,pan); if(vis!=ol_vis){ ol_vis=vis; ol.cambio=1; }
+      if(ol.cambio){ ol.cambio=0; ol_pend=1; }
+      if(ol_pend&&(ol_esc==0||cyc-ol_esc>=(uint64_t)(FCLK*2e-4))) oled_escribe(); }
+    if(hay_hb5){ mo.step(C.hb5[0]<0?0:(d>>C.hb5[0])&1, C.hb5[1]<0?0:(d>>C.hb5[1])&1, 1/FCLK);
+      static uint64_t paso=(uint64_t)(FCLK*1e-4); static int r0=1<<30,g0=-1;
+      if(cyc%paso==0||cyc==1){ int r=(int)std::lround(mo.rpm()*10),g=(int)std::lround(mo.grados()*10)%3600; if(r!=r0||g!=g0){ r0=r; g0=g; fprintf(fm,"%lu,%d,%d\n",(unsigned long)cyc,r,g); } } }
+    if(entradas(s)) t->eval();
+    d=DIGITALES()|(unsigned)a0.sd<<NDIG|(unsigned)a1.sd<<(NDIG+1); if(d!=prev){ prev=d; fprintf(fd,"%lu,%u\n",(unsigned long)cyc,d); }
+    static double pa=-1,pb=-1; if(da.v!=pa||db.v!=pb){ pa=da.v; pb=db.v; fprintf(fa,"%lu,%.5f,%.5f\n",(unsigned long)cyc,pa,pb); }
+    for(int k=0;k<NILA;k++){ uint64_t v=ILA_V(t,k); if(v!=ilap[k]||cyc==1){ ilap[k]=v; fprintf(fi,"%lu,%d,%llx\n",(unsigned long)cyc,k,(unsigned long long)v); } }
+    if((cyc&255)==0){ fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); if(fo) fflush(fo); if(fm) fflush(fm); }
+    if(cyc%2500==0){ vivo(); rewind(fl); v1.informe(fl); v2.informe(fl); cls_informe(fl); oled_informe(fl); hb5_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); } }
+#ifndef SOLO
+  if(ag) ag->handleInterrupts();
+#endif
+  }
+#ifndef SOLO
+struct Maestro : AxiLite {
+  Bus* busca(uint64_t& a){ for(int i=0;i<nbus;i++) if((a&~0xFFFFull)==mapa[i].base){ a&=0xFFFF; return &mapa[i]; } return nullptr; }
+  void espera(uint8_t* s,const char* m){ int n=0; while(!*s){ tick(true,1); if(++n>2000) throw m; } }
+  void write(int w,uint64_t a,uint64_t v) override { uint64_t a0=a; Bus* b=busca(a); if(!b) throw "SIN_IP";
+    *b->wstrb=(1<<w)-1; *b->awaddr=a; *b->wdata=(uint32_t)v; *b->awvalid=1; *b->wvalid=1; int n=0;
+    while(!(*b->awready&&*b->wready)){ tick(true,1); if(++n>2000) throw "AXI_ESCRITURA"; }
+    tick(true,1); *b->awvalid=0; *b->wvalid=0; *b->wstrb=0; *b->bready=1; espera(b->bvalid,"AXI_ESCRITURA"); tick(true,1); *b->bready=0;
+    fprintf(fx,"%lu,W,%llx,%llx\n",(unsigned long)cyc,(unsigned long long)a0,(unsigned long long)(uint32_t)v); }
+  uint64_t read(int,uint64_t a) override { uint64_t a0=a; Bus* b=busca(a); if(!b) throw "SIN_IP";
+    *b->araddr=a; *b->arvalid=1; espera(b->arready,"AXI_LECTURA"); tick(true,1); *b->arvalid=0; *b->rready=1;
+    espera(b->rvalid,"AXI_LECTURA"); uint64_t r=*b->rdata; tick(true,1); *b->rready=0;
+    fprintf(fx,"%lu,R,%llx,%llx\n",(unsigned long)cyc,(unsigned long long)a0,(unsigned long long)(uint32_t)r); return r; } };
+#endif
+static FILE* abre(const char* n,const char* m){ char p[1024]; snprintf(p,1024,"%s/%s",getenv("SALIDA"),n); return fopen(p,m); }
+static void vivo(){ char p[1024]; snprintf(p,1024,"%s/vivo.txt",getenv("SALIDA")); struct stat st; if(stat(p,&st)) return;
+  if(st.st_mtim.tv_sec==vt.tv_sec&&st.st_mtim.tv_nsec==vt.tv_nsec) return; vt=st.st_mtim; FILE* f=fopen(p,"r"); if(!f) return;
+  int sw,b[4]; Canal g[2]; bool ok=fscanf(f,"%d %d %d %d %d",&sw,b,b+1,b+2,b+3)==5; for(auto& x:g) ok&=fscanf(f,"%d %lf %lf %lf %lf %lf",&x.forma,&x.f,&x.a,&x.o,&x.d,&x.ph)==6; int psw,esw; unsigned vm; bool hp=fscanf(f,"%d",&psw)==1, he=hp&&fscanf(f,"%d",&esw)==1, hv=he&&fscanf(f,"%u",&vm)==1; fclose(f);
+  if(ok){ C.sw=sw&15; C.g[0]=g[0]; C.g[1]=g[1]; if(hp) C.psw=psw&15; if(he) C.esw=esw&1; C.viv=hv?vm:0; } }
+static void arranca(){
+  fd=abre("digital.csv","w"); fa=abre("analogico.csv","w"); fl=abre("protocolo.txt","w"); fi=abre("ila.csv","w"); fx=abre("axi.csv","w");
+  if(FILE* c=abre("conf.txt","r")){ bool ok=true; auto I=[&](int& x){ ok&=fscanf(c,"%d",&x)==1; }; auto D=[&](double& x){ ok&=fscanf(c,"%lf",&x)==1; };
+    for(auto& g:C.g){ I(g.forma); D(g.f); D(g.a); D(g.o); D(g.d); D(g.ph); } I(C.src[0]); I(C.src[1]); I(C.sw); for(auto& b:C.btn){ D(b[0]); D(b[1]); } for(int& p:C.pin) I(p);
+    I(C.nent); if(C.nent>256) C.nent=256; if(C.nent<0) C.nent=0; for(int i=0;i<C.nent;i++){ I(C.ent[i][0]); I(C.ent[i][1]); } I(C.psw); for(auto& b:C.pbtn){ D(b[0]); D(b[1]); } for(int& x:C.kcol) I(x); for(auto& k:C.kyp){ D(k[0]); D(k[1]); } for(double& x:C.gir) D(x); D(C.ebtn[0]); D(C.ebtn[1]); I(C.esw); for(int& x:C.cls) I(x); for(int& x:C.ole) I(x); for(int& x:C.hb5) I(x); if(!ok) fprintf(stderr,"conf.txt incompleto\n"); if(fscanf(c,"%d",&C.reb)!=1) C.reb=0; fclose(c); }
+  for(int& x:entv) x=-1; hay_ad1=C.pin[0]>=0||C.pin[1]>=0; hay_da2=C.pin[2]>=0||C.pin[3]>=0||C.pin[4]>=0||C.pin[5]>=0;
+  hay_cls=C.cls[0]>=0||C.cls[2]>=0; if(hay_cls) fc=abre("cls.csv","w");
+  hay_oled=C.ole[0]>=0||C.ole[2]>=0; if(hay_oled) fo=abre("oled.csv","w");
+  hay_hb5=C.hb5[0]>=0||C.hb5[1]>=0; if(hay_hb5) fm=abre("motor.csv","w");
+  t=new Vsistema; entradas(0); MAPA(); }
+#ifndef SOLO
+RenodeAgent* Init(){ arranca();
+  static uint8_t d8[8]; static uint64_t d64[4]; auto* b=new Maestro; b->clk=&t->zl_clk; b->rst=&t->zl_rst_n;
+  b->awvalid=d8; b->awready=d8; b->wstrb=d8; b->wvalid=d8; b->wready=d8; b->bresp=d8; b->bvalid=d8; b->bready=d8; b->arvalid=d8; b->arready=d8; b->rresp=d8; b->rvalid=d8; b->rready=d8;
+  b->awaddr=d64; b->wdata=d64+1; b->araddr=d64+2; b->rdata=d64+3; b->evaluateModel=&ev;
+  auto* a=new RenodeAgent; a->addBus(b); a->connectNative(); IRQS(a); ag=a; return a; }
+#endif
+#ifdef SOLO
+// Órdenes por la entrada estándar: «run <ciclos> <fichero>» avanza y escribe en el fichero el tiempo simulado (como la marca de Renode); «quit» termina.
+static void vuelca(){ if(ol_pend) oled_escribe(); if(fo) fflush(fo); if(fm) fflush(fm); fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); rewind(fl); v1.informe(fl); v2.informe(fl); cls_informe(fl); oled_informe(fl); hb5_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); }
+static void ciclo(){ t->zl_clk=1; ev(); t->zl_clk=0; ev(); }
+int main(){ arranca();
+  t->zl_rst_n=0; ciclo(); ciclo(); t->zl_rst_n=1; ciclo();      // como AxiLite::reset de Renode
+  char l[4096], m[4000]; unsigned long long n; uint64_t meta=cyc;
+  while(fgets(l,sizeof l,stdin)){
+    if(sscanf(l,"run %llu %3999s",&n,m)==2){ vivo(); meta+=n; while(cyc<meta) ciclo(); vuelca();
+      char tmp[4100]; snprintf(tmp,sizeof tmp,"%s.tmp",m); if(FILE* f=fopen(tmp,"w")){ fprintf(f,"%.9f",cyc/FCLK); fclose(f); rename(tmp,m); } }
+    else if(!strncmp(l,"quit",4)) break; }
+  vuelca(); t->final(); return 0; }
+#endif

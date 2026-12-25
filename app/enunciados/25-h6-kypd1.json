@@ -1,0 +1,72 @@
+{
+ "bloques": [
+  "pines",
+  "teclado"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "kypd",
+  "ssd"
+ ],
+ "propios": {
+  "teclado": {
+   "top": "teclado",
+   "axi": false,
+   "puertos": [
+    [
+     "col",
+     "out",
+     4
+    ],
+    [
+     "seg",
+     "out",
+     7
+    ],
+    [
+     "c",
+     "out",
+     1
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "teclado": {
+   "teclado.vhd": "-- Guía H6: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity teclado is\n  port (col : out std_logic_vector(3 downto 0);\n        seg : out std_logic_vector(6 downto 0);\n        c : out std_logic);\nend teclado;\n\narchitecture rtl of teclado is\nbegin\n  -- completar\n  col <= (others => '0');\n  seg <= (others => '0');\n  c <= '0';\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "kypd": "JC.1",
+  "ssd": "JD.1"
+ },
+ "bdir": {
+  "kypd": true,
+  "ssd": true
+ },
+ "ins": {
+  "ms": 4,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null
+  ],
+  "kypd": {
+   "5": [
+    1,
+    2.5
+   ]
+  }
+ }
+}
