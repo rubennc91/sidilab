@@ -3,7 +3,7 @@
   python instalador/construye.py
 
 1. Descarga ghcr.io/rubennc91/sidilab:latest (la publicada, sin soluciones) y la exporta como sistema de ficheros.
-2. Le añade /etc/wsl.conf y /etc/sidilab/version.json (capas instaladas, para las actualizaciones).
+2. Le añade /etc/wsl.conf, /etc/wsl-distribution.conf (sin entrada propia en el menú Inicio) y /etc/sidilab/version.json (capas instaladas, para las actualizaciones).
 3. Compila sidilab.iss con Inno Setup: %LOCALAPPDATA%\\SiDiLab-construccion\\SiDiLab-URJC-instalador.exe.
 
 Publica antes la imagen (LEEME.md): el instalador lleva lo que haya en el registro, no lo de app/.
@@ -52,6 +52,7 @@ def main():
         if any(n.lstrip("./") == "app/soluciones" or n.lstrip("./").startswith("app/soluciones/") for n in tf.getnames()):
             sys.exit("La imagen lleva app/soluciones: no se reparte.")
         anade(tf, "etc/wsl.conf", (AQUI / "wsl.conf").read_bytes())
+        anade(tf, "etc/wsl-distribution.conf", (AQUI / "wsl-distribution.conf").read_bytes())
         v = {"imagen": IMAGEN, "digest": r["digest"], "capas": r["capas"], "base": base, "fecha": r.get("fecha", "")}
         anade(tf, "etc/sidilab/version.json", json.dumps(v, indent=1).encode())
     hoy = datetime.date.today()
