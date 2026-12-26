@@ -1,5 +1,5 @@
 """Servidor local de ZyboLab. Uso: python3 servidor.py [--profesor] [--puerto 8000]"""
-import re, argparse, json, sys, threading, traceback
+import re, argparse, json, os, sys, threading, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import motor
 import sesion
@@ -23,6 +23,15 @@ def busca_actualizacion():
     v = actualiza.instalada()
     if v:
         ACTU["instalada"] = v["digest"][7:19]
+        # fecha legible: la de publicación de la imagen o, en instalaciones antiguas, la de la última instalación
+        f = v.get("fecha") or ""
+        if not f:
+            try:
+                import datetime
+                f = datetime.date.fromtimestamp(os.path.getmtime(actualiza.VERSION)).isoformat()
+            except OSError:
+                pass
+        ACTU["fecha"] = f
         ACTU.update(actualiza.comprueba())
 
 

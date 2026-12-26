@@ -39,7 +39,12 @@ def remota(tok=None):
     if "manifests" in m:
         x = next(x for x in m["manifests"] if x.get("platform", {}).get("architecture") == "amd64" and x.get("platform", {}).get("os") == "linux")
         _, m = _pide(tok, "manifests/" + x["digest"])
-    return {"digest": dig, "capas": [[l["digest"], l["size"]] for l in m["layers"]]}
+    fecha = ""
+    try:  # fecha de publicación de la imagen (campo «created» de su configuración), para enseñarla al usuario
+        fecha = (_pide(tok, "blobs/" + m["config"]["digest"], "*/*") or ("", {}))[1].get("created", "")[:10]
+    except Exception:
+        pass
+    return {"digest": dig, "capas": [[l["digest"], l["size"]] for l in m["layers"]], "fecha": fecha}
 
 
 def _miembros(tf):
@@ -98,8 +103,9 @@ def comprueba():
     if r["digest"] == v["digest"]:
         return {"nueva": False}
     b = v["base"]
+    fn = r.get("fecha", "")
     rapida = [c[0] for c in r["capas"][:b]] == [c[0] for c in v["capas"][:b]] and all(t <= MAX_CAPA for _, t in r["capas"][b:])
-    return {"nueva": True, "rapida": rapida, "url": DESCARGA}
+    return {"nueva": True, "rapida": rapida, "url": DESCARGA, "fecha_nueva": fn}
 
 
 def _aplica_capa(tf, raiz):
@@ -179,7 +185,7 @@ def aplica():
 def escribe_version(fichero, r, base):
     os.makedirs(os.path.dirname(fichero) or ".", exist_ok=True)
     with open(fichero, "w", encoding="utf-8") as f:
-        json.dump({"imagen": "ghcr.io/" + REPO, "digest": r["digest"], "capas": r["capas"], "base": base}, f, indent=1)
+        json.dump({"imagen": "ghcr.io/" + REPO, "digest": r["digest"], "capas": r["capas"], "base": base, "fecha": r.get("fecha", "")}, f, indent=1)
 
 
 if __name__ == "__main__":

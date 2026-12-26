@@ -72,9 +72,36 @@ static bool rebota(double ms,double t0,double t1){ bool on=ms>=t0&&ms<t1; if(!C.
   const double R=0.4; for(int k=0;k<2;k++){ double e=k?t1:t0; if(ms>=e&&ms<e+R){ unsigned n=(unsigned)((ms-e)*50)+(unsigned)(e*977);
       double u=((n*2654435761u)>>12&1023)/1024.0; bool nuevo=!k; return u<(ms-e)/R?nuevo:!nuevo; } }
   return on; }
+// Periféricos de la placa (Nexys 4): LEDs, display de 8 dígitos y UART por USB en pines de la PL. Índices de LEE() (generado.h).
+static struct { int baud=115200, nbt=0; double bt[8][2]={}; int nled=0, led[32]={}, seg[16], utx=-1; } P;
+// Botones de la placa: los 4 primeros en vivo son los bits 0-3 de C.viv (como en la Zybo); el resto, los bits 25-28
+static bool boton(int i,double ms){ bool v=i<4?(C.viv>>i&1):(C.viv>>(21+i)&1); return rebota(ms,P.bt[i][0],P.bt[i][1])||v; }
+// UART RX: lo que escribe el terminal, a P.baud baudios (8N1, LSB primero), en reposo a 1
+struct Urx { uint64_t ini[512]; uint8_t b[512]; int n=0,cur=0; double bitc=1;
+  void pon(uint64_t c,const uint8_t* x,int k){ if(cur>=n){ n=cur=0; } uint64_t t0=c; if(n){ uint64_t f=ini[n-1]+(uint64_t)(10*bitc); if(f>t0) t0=f; }
+    for(int j=0;j<k&&n<512;j++){ ini[n]=t0+(uint64_t)(j*10*bitc); b[n++]=x[j]; } }
+  int nivel(uint64_t c){ while(cur<n&&c>=ini[cur]+(uint64_t)(10*bitc)) cur++; if(cur>=n||c<ini[cur]) return 1; int k=(int)((c-ini[cur])/bitc); return k==0?0:k<=8?(b[cur]>>(k-1))&1:1; } } urx;
+// UART TX: decodifica lo que envía la FPGA, muestreando en el centro de cada bit; sin bit de parada a 1, error de trama
+struct Utx { double bitc=1; int est=0,k=0,bits=0; uint64_t c0=0; bool ant=1; long bytes=0,errores=0;
+  int step(uint64_t c,bool v){ int r=-1;
+    if(!est){ if(ant&&!v){ est=1; c0=c; k=0; bits=0; } }
+    else if(c>=c0+(uint64_t)((k+0.5)*bitc)){ if(k==0){ if(v) est=0; } else if(k<=8) bits|=v<<(k-1); else { est=0; if(v){ bytes++; r=bits; } else errores++; } k++; }
+    ant=v; return r; } } utx;
+static FILE *fled=nullptr,*f7=nullptr,*fu=nullptr; static bool hay_leds,hay_seg,hay_utx; static unsigned led_pr=~0u;
+static void uart_informe(FILE* f){ if(hay_utx) fprintf(f,"UARTX,%ld,%ld,%d\n",utx.bytes,utx.errores,P.baud); }
+// Display: segmentos y ánodos activos a 0. Cada dígito muestra el dibujo que ha durado más mientras su ánodo estaba a 0
+// (ventanas de 1 ms); se apaga si su ánodo no baja en 50 ms. seg7.csv se escribe como mucho cada 0,2 ms.
+static int s7_lat[8],s7_cur[8],s7_pr[8]={-1,-1,-1,-1,-1,-1,-1,-1}; static long s7_run[8],s7_best[8]; static uint64_t s7_ult[8],s7_ven[8],s7_esc=0; static bool s7_act[8];
+static void seg7(){ int s=0; for(int j=0;j<8;j++) if(P.seg[j]>=0&&!LEE(P.seg[j])) s|=1<<j;
+  for(int i=0;i<8;i++){ bool a=P.seg[8+i]>=0&&!LEE(P.seg[8+i]); if(!a){ s7_act[i]=0; continue; }
+    if(!s7_act[i]||cyc-s7_ven[i]>(uint64_t)(FCLK*1e-3)){ s7_act[i]=1; s7_ven[i]=cyc; s7_best[i]=0; s7_cur[i]=-1; }
+    if(s!=s7_cur[i]){ s7_cur[i]=s; s7_run[i]=0; } if(++s7_run[i]>s7_best[i]){ s7_best[i]=s7_run[i]; s7_lat[i]=s; } s7_ult[i]=cyc; } }
+static void seg7_escribe(bool forzar){ int e[8]; bool cam=false; for(int i=0;i<8;i++){ e[i]=s7_ult[i]&&cyc-s7_ult[i]<(uint64_t)(FCLK*0.05)?s7_lat[i]:0; cam|=e[i]!=s7_pr[i]; }
+  if(cam&&(forzar||cyc-s7_esc>=(uint64_t)(FCLK*2e-4))){ fprintf(f7,"%lu",(unsigned long)cyc); for(int i=0;i<8;i++){ s7_pr[i]=e[i]; fprintf(f7,",%d",e[i]); } fprintf(f7,"\n"); s7_esc=cyc; } }
 static int entv[256]; static bool entradas(double s){ double ms=s*1e3; bool cambia=false;
   for(int i=0;i<C.nent;i++){ int o=C.ent[i][1],v=0; if(o>=1&&o<=4) v=(C.sw>>(o-1))&1; else if(o>=5&&o<=8) v=rebota(ms,C.btn[o-5][0],C.btn[o-5][1])||(C.viv>>(o-5)&1); else if(o==10) v=a0.sd; else if(o==11) v=a1.sd; else if(o>=20&&o<=23) v=(C.psw>>(o-20))&1; else if(o>=24&&o<=27) v=(ms>=C.pbtn[o-24][0]&&ms<C.pbtn[o-24][1])||(C.viv>>(o-20)&1); else if(o>=30&&o<=33) v=fila(33-o,ms);
-    else if(o==34){ int f=fase(ms); v=f==0||f==3; } else if(o==35) v=fase(ms)<=1; else if(o==36) v=(ms>=C.ebtn[0]&&ms<C.ebtn[1])||(C.viv>>24&1); else if(o==37) v=C.esw; else if(o==40) v=0; else if(o==44) v=mo.sa(); else if(o==45) v=mo.sb(); if(v!=entv[i]){ entv[i]=v; cambia=true; } ENTRADA(C.ent[i][0],v); } return cambia; }
+    else if(o==34){ int f=fase(ms); v=f==0||f==3; } else if(o==35) v=fase(ms)<=1; else if(o==36) v=(ms>=C.ebtn[0]&&ms<C.ebtn[1])||(C.viv>>24&1); else if(o==37) v=C.esw; else if(o==40) v=0; else if(o==44) v=mo.sa(); else if(o==45) v=mo.sb();
+    else if(o>=100&&o<116) v=(C.sw>>(o-100))&1; else if(o>=120&&o<128) v=boton(o-120,ms); else if(o>=140&&o<148) v=!boton(o-140,ms); else if(o==160) v=urx.nivel(cyc); if(v!=entv[i]){ entv[i]=v; cambia=true; } ENTRADA(C.ent[i][0],v); } return cambia; }
 static bool hay_ad1, hay_da2, hay_cls, hay_oled, hay_hb5;   // los modelos de los Pmod solo se calculan si les llega alguna señal
 static void ev(){ t->eval();
   if(t->zl_clk&&t->zl_rst_n){ cyc++; double s=cyc/FCLK; unsigned d=DIGITALES(); dcur=d;
@@ -94,12 +121,15 @@ static void ev(){ t->eval();
     if(hay_hb5){ mo.step(C.hb5[0]<0?0:(d>>C.hb5[0])&1, C.hb5[1]<0?0:(d>>C.hb5[1])&1, 1/FCLK);
       static uint64_t paso=(uint64_t)(FCLK*1e-4); static int r0=1<<30,g0=-1;
       if(cyc%paso==0||cyc==1){ int r=(int)std::lround(mo.rpm()*10),g=(int)std::lround(mo.grados()*10)%3600; if(r!=r0||g!=g0){ r0=r; g0=g; fprintf(fm,"%lu,%d,%d\n",(unsigned long)cyc,r,g); } } }
+    if(hay_leds){ unsigned m=0; for(int j=0;j<P.nled;j++) if(P.led[j]>=0&&LEE(P.led[j])) m|=1u<<j; if(m!=led_pr){ led_pr=m; fprintf(fled,"%lu,%u\n",(unsigned long)cyc,m); } }
+    if(hay_seg){ seg7(); if((cyc&63)==0) seg7_escribe(false); }
+    if(hay_utx){ int c=utx.step(cyc,LEE(P.utx)); if(c>=0) fprintf(fu,"%d,%.9f\n",c,cyc/FCLK); }
     if(entradas(s)) t->eval();
     d=DIGITALES()|(unsigned)a0.sd<<NDIG|(unsigned)a1.sd<<(NDIG+1); if(d!=prev){ prev=d; fprintf(fd,"%lu,%u\n",(unsigned long)cyc,d); }
     static double pa=-1,pb=-1; if(da.v!=pa||db.v!=pb){ pa=da.v; pb=db.v; fprintf(fa,"%lu,%.5f,%.5f\n",(unsigned long)cyc,pa,pb); }
     for(int k=0;k<NILA;k++){ uint64_t v=ILA_V(t,k); if(v!=ilap[k]||cyc==1){ ilap[k]=v; fprintf(fi,"%lu,%d,%llx\n",(unsigned long)cyc,k,(unsigned long long)v); } }
-    if((cyc&255)==0){ fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); if(fo) fflush(fo); if(fm) fflush(fm); }
-    if(cyc%2500==0){ vivo(); rewind(fl); v1.informe(fl); v2.informe(fl); cls_informe(fl); oled_informe(fl); hb5_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); } }
+    if((cyc&255)==0){ fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); if(fo) fflush(fo); if(fm) fflush(fm); if(fled) fflush(fled); if(f7) fflush(f7); if(fu) fflush(fu); }
+    if(cyc%2500==0){ vivo(); rewind(fl); v1.informe(fl); v2.informe(fl); cls_informe(fl); oled_informe(fl); hb5_informe(fl); uart_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); } }
 #ifndef SOLO
   if(ag) ag->handleInterrupts();
 #endif
@@ -122,16 +152,26 @@ static FILE* abre(const char* n,const char* m){ char p[1024]; snprintf(p,1024,"%
 static void vivo(){ char p[1024]; snprintf(p,1024,"%s/vivo.txt",getenv("SALIDA")); struct stat st; if(stat(p,&st)) return;
   if(st.st_mtim.tv_sec==vt.tv_sec&&st.st_mtim.tv_nsec==vt.tv_nsec) return; vt=st.st_mtim; FILE* f=fopen(p,"r"); if(!f) return;
   int sw,b[4]; Canal g[2]; bool ok=fscanf(f,"%d %d %d %d %d",&sw,b,b+1,b+2,b+3)==5; for(auto& x:g) ok&=fscanf(f,"%d %lf %lf %lf %lf %lf",&x.forma,&x.f,&x.a,&x.o,&x.d,&x.ph)==6; int psw,esw; unsigned vm; bool hp=fscanf(f,"%d",&psw)==1, he=hp&&fscanf(f,"%d",&esw)==1, hv=he&&fscanf(f,"%u",&vm)==1; fclose(f);
-  if(ok){ C.sw=sw&15; C.g[0]=g[0]; C.g[1]=g[1]; if(hp) C.psw=psw&15; if(he) C.esw=esw&1; C.viv=hv?vm:0; } }
+  if(ok){ C.sw=sw&0xFFFF; C.g[0]=g[0]; C.g[1]=g[1]; if(hp) C.psw=psw&15; if(he) C.esw=esw&1; C.viv=hv?vm:0; } }
 static void arranca(){
+  for(int& x:P.seg) x=-1;
   fd=abre("digital.csv","w"); fa=abre("analogico.csv","w"); fl=abre("protocolo.txt","w"); fi=abre("ila.csv","w"); fx=abre("axi.csv","w");
   if(FILE* c=abre("conf.txt","r")){ bool ok=true; auto I=[&](int& x){ ok&=fscanf(c,"%d",&x)==1; }; auto D=[&](double& x){ ok&=fscanf(c,"%lf",&x)==1; };
     for(auto& g:C.g){ I(g.forma); D(g.f); D(g.a); D(g.o); D(g.d); D(g.ph); } I(C.src[0]); I(C.src[1]); I(C.sw); for(auto& b:C.btn){ D(b[0]); D(b[1]); } for(int& p:C.pin) I(p);
-    I(C.nent); if(C.nent>256) C.nent=256; if(C.nent<0) C.nent=0; for(int i=0;i<C.nent;i++){ I(C.ent[i][0]); I(C.ent[i][1]); } I(C.psw); for(auto& b:C.pbtn){ D(b[0]); D(b[1]); } for(int& x:C.kcol) I(x); for(auto& k:C.kyp){ D(k[0]); D(k[1]); } for(double& x:C.gir) D(x); D(C.ebtn[0]); D(C.ebtn[1]); I(C.esw); for(int& x:C.cls) I(x); for(int& x:C.ole) I(x); for(int& x:C.hb5) I(x); if(!ok) fprintf(stderr,"conf.txt incompleto\n"); if(fscanf(c,"%d",&C.reb)!=1) C.reb=0; fclose(c); }
+    I(C.nent); if(C.nent>256) C.nent=256; if(C.nent<0) C.nent=0; for(int i=0;i<C.nent;i++){ I(C.ent[i][0]); I(C.ent[i][1]); } I(C.psw); for(auto& b:C.pbtn){ D(b[0]); D(b[1]); } for(int& x:C.kcol) I(x); for(auto& k:C.kyp){ D(k[0]); D(k[1]); } for(double& x:C.gir) D(x); D(C.ebtn[0]); D(C.ebtn[1]); I(C.esw); for(int& x:C.cls) I(x); for(int& x:C.ole) I(x); for(int& x:C.hb5) I(x); if(!ok) fprintf(stderr,"conf.txt incompleto\n"); if(fscanf(c,"%d",&C.reb)!=1) C.reb=0;
+    // placa: baudios, botones (inicio y fin en ms), LEDs, display (A-G, punto, AN0-AN7) y UART TX, como índices de LEE()
+    auto J=[&](int& x){ return fscanf(c,"%d",&x)==1; };
+    if(J(P.baud)&&J(P.nbt)){ if(P.nbt>8||P.nbt<0) P.nbt=0; for(int i=0;i<P.nbt;i++) if(fscanf(c,"%lf %lf",&P.bt[i][0],&P.bt[i][1])!=2) break;
+      if(J(P.nled)){ if(P.nled>32||P.nled<0) P.nled=0; for(int i=0;i<P.nled;i++) J(P.led[i]); } for(int& x:P.seg) J(x); J(P.utx); }
+    fclose(c); }
   for(int& x:entv) x=-1; hay_ad1=C.pin[0]>=0||C.pin[1]>=0; hay_da2=C.pin[2]>=0||C.pin[3]>=0||C.pin[4]>=0||C.pin[5]>=0;
   hay_cls=C.cls[0]>=0||C.cls[2]>=0; if(hay_cls) fc=abre("cls.csv","w");
   hay_oled=C.ole[0]>=0||C.ole[2]>=0; if(hay_oled) fo=abre("oled.csv","w");
   hay_hb5=C.hb5[0]>=0||C.hb5[1]>=0; if(hay_hb5) fm=abre("motor.csv","w");
+  if(P.baud<300) P.baud=115200; urx.bitc=utx.bitc=FCLK/P.baud;
+  hay_leds=false; for(int j=0;j<P.nled;j++) hay_leds|=P.led[j]>=0; if(hay_leds) fled=abre("leds.csv","w");
+  hay_seg=false; for(int i=8;i<16;i++) hay_seg|=P.seg[i]>=0; if(hay_seg) f7=abre("seg7.csv","w");
+  hay_utx=P.utx>=0; if(hay_utx) fu=abre("uart_t.txt","w");
   t=new Vsistema; entradas(0); MAPA(); }
 #ifndef SOLO
 RenodeAgent* Init(){ arranca();
@@ -142,7 +182,7 @@ RenodeAgent* Init(){ arranca();
 #endif
 #ifdef SOLO
 // Órdenes por la entrada estándar: «run <ciclos> <fichero>» avanza y escribe en el fichero el tiempo simulado (como la marca de Renode); «quit» termina.
-static void vuelca(){ if(ol_pend) oled_escribe(); if(fo) fflush(fo); if(fm) fflush(fm); fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); rewind(fl); v1.informe(fl); v2.informe(fl); cls_informe(fl); oled_informe(fl); hb5_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); }
+static void vuelca(){ if(ol_pend) oled_escribe(); if(hay_seg) seg7_escribe(true); if(fled) fflush(fled); if(f7) fflush(f7); if(fu) fflush(fu); if(fo) fflush(fo); if(fm) fflush(fm); fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); rewind(fl); v1.informe(fl); v2.informe(fl); cls_informe(fl); oled_informe(fl); hb5_informe(fl); uart_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); }
 static void ciclo(){ t->zl_clk=1; ev(); t->zl_clk=0; ev(); }
 int main(){ arranca();
   t->zl_rst_n=0; ciclo(); ciclo(); t->zl_rst_n=1; ciclo();      // como AxiLite::reset de Renode
@@ -150,6 +190,7 @@ int main(){ arranca();
   while(fgets(l,sizeof l,stdin)){
     if(sscanf(l,"run %llu %3999s",&n,m)==2){ vivo(); meta+=n; while(cyc<meta) ciclo(); vuelca();
       char tmp[4100]; snprintf(tmp,sizeof tmp,"%s.tmp",m); if(FILE* f=fopen(tmp,"w")){ fprintf(f,"%.9f",cyc/FCLK); fclose(f); rename(tmp,m); } }
+    else if(sscanf(l,"rx %llu %3999s",&n,m)==2){ uint8_t b[512]; int k=0; for(char* q=m;q[0]&&q[1]&&k<512;q+=2){ unsigned v; if(sscanf(q,"%2x",&v)!=1) break; b[k++]=(uint8_t)v; } urx.pon(cyc+n,b,k); }   // texto del terminal: «rx <ciclos desde ahora> <hex>»
     else if(!strncmp(l,"quit",4)) break; }
   vuelca(); t->final(); return 0; }
 #endif

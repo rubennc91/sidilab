@@ -27,6 +27,10 @@ ENTRYPOINT ["python3", "servidor.py", "--escucha", "0.0.0.0"]
 
 # Imagen para repartir: la misma, sin las soluciones del profesor.
 FROM profesor AS alumno
+# Enlaza el paquete de ghcr.io con su repositorio de GitHub
+LABEL org.opencontainers.image.source="https://github.com/rubennc91/zybolab" \
+      org.opencontainers.image.description="ZyboLab: laboratorio virtual de la Zybo Z7-10" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later"
 USER root
 RUN rm -rf /app/soluciones
 USER lab

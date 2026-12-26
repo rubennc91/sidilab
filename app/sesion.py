@@ -315,8 +315,10 @@ class Sesion:
 
     def _tramo(self, p, ms):
         """Encola el texto del terminal y un RunFor; devuelve el fichero de la marca de fin."""
-        if self.solo:      # sin PS no hay terminal: solo avanzan los ciclos de la PL
+        if self.solo:      # sin PS: avanzan los ciclos de la PL; el texto del terminal entra por el UART de la placa (Nexys)
             self.n += 1; f = self.d / f"marca{self.n}"
+            if p["rx"]["texto"]:
+                self._manda(f"rx 0 {p['rx']['texto'].encode('latin-1').hex()}")
             self._manda(f"run {max(1, round(ms * self.p['fclk'] / 1000))} {f}"); return f
         fin, o, t = ms / 1000, [], 0.0
         for x in p["rx"]["texto"]:          # el texto del terminal entra al principio del tramo, a 115200 baudios
@@ -465,6 +467,11 @@ class Sesion:
         lm = self.pend.pop("m", []) + self._nuevas("motor.csv")
         self.pend["m"] = [l for l in lm if l.split(",")[0].isdigit() and int(l.split(",")[0]) >= c1]
         res["trazas"]["motor"], self.prev_m = M.motor_trazas(lm, c0, c1, getattr(self, "prev_m", None))
+        for f, k, n in (("leds.csv", "leds", 1), ("seg7.csv", "seg7", 8)):     # LEDs y display de la placa (Nexys)
+            ll = self.pend.pop(k, []) + self._nuevas(f)
+            self.pend[k] = [l for l in ll if l.split(",")[0].isdigit() and int(l.split(",")[0]) >= c1]
+            self.prev_pl = getattr(self, "prev_pl", {})
+            res["trazas"][k], self.prev_pl[k] = M.serie_trazas(ll, c0, c1, self.prev_pl.get(k), n)
         for _, k, v in extra["ila"]["cambios"]:
             ini[k] = v
         self.prev_i = ini
@@ -516,6 +523,7 @@ except ValueError:
     pass                                         # importado fuera del hilo principal
 
 
+@M.con_placa
 def inicia(proyecto):
     """Compila, arranca Renode y simula el primer tramo (la duración del proyecto). Con depuracion.activa, bajo GDB."""
     global _sesion
@@ -558,6 +566,7 @@ def inicia(proyecto):
     return r
 
 
+@M.con_placa
 def avanza(proyecto):
     """Otro tramo de la sesión abierta (o, depurando, la acción pedida: seguir, paso, entra o sale)."""
     p = M.revisa(proyecto)
@@ -575,7 +584,7 @@ def avanza(proyecto):
 def pulsa(q):
     """Botones sujetos en vivo durante «Continuo»: no espera al tramo en curso (el puente lee vivo.txt cada 2500 ciclos)."""
     m = q.get("mascara") if isinstance(q, dict) else None
-    if not isinstance(m, int) or isinstance(m, bool) or not 0 <= m < 1 << 25:
+    if not isinstance(m, int) or isinstance(m, bool) or not 0 <= m < 1 << 29:
         raise M.ErrorProyecto("Máscara de botones no válida")
     s = _sesion
     if s and getattr(s, "_p", None):

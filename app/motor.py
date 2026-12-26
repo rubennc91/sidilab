@@ -1,7 +1,8 @@
 """Motor de ZyboLab: convierte el diagrama y las fuentes del alumno en una simulacion PS + PL."""
-import hashlib, json, os, re, shutil, subprocess, tempfile, threading
+import functools, hashlib, json, os, re, shutil, subprocess, tempfile, threading
 from pathlib import Path
 import componentes as CO
+import placas
 
 AQUI = Path(__file__).resolve().parent
 CACHE = Path(os.environ.get("ZYBOLAB_CACHE", AQUI / ".cache"))
@@ -31,15 +32,53 @@ BLOQUES = {"ps7", "pines", *IPS}
 VALIDAS = {("ps7.M_AXI", f"{i}.S_AXI") for i in IPS} | {
     ("axi_ad1.IRQ", "ps7.IRQ_F2P"), ("axi_ad1.PMOD", "pines.AD1"), ("axi_da2.PMOD", "pines.DA2"), ("axi_leds.PLACA", "pines.GPIO"),
     ("axi_gpio.IRQ", "ps7.IRQ_F2P"), ("axi_gpio.GPIO", "pines.AXI_GPIO")}
-# Placa: pin de la FPGA de cada elemento (Zybo-Z7-Master.xdc). En los Pmod, pines 1-4 y 7-10.
-PMOD = {k: dict(zip((1, 2, 3, 4, 7, 8, 9, 10), v.split())) for k, v in dict(
-    JA="N15 L14 K16 K14 N16 L15 J16 J14", JC="V15 W15 T11 T10 W14 Y14 T12 U12",
-    JD="T14 T15 P14 R14 U14 U15 V17 V18", JE="V12 W16 J15 H15 V13 U17 T17 Y17").items()}
-SW, BTN, LED = "G15 P15 W13 T16".split(), "K18 P16 K19 Y16".split(), "M14 M15 G14 D18 V16 F17 M17".split()
-PINES = {p: f"{k} pin {n}" for k, v in PMOD.items() for n, p in v.items()}
-PINES |= {p: f"SW{i}" for i, p in enumerate(SW)} | {p: f"BTN{i}" for i, p in enumerate(BTN)} | {p: n for p, n in zip(LED, ("LD0", "LD1", "LD2", "LD3", "LD6 rojo", "LD6 verde", "LD6 azul"))}
-PINES["K17"] = "reloj de 125 MHz"
-HUECOS = [f"{k}.{f}" for k in ("JA", "JC", "JD", "JE", "JF") for f in (1, 7)]
+# Placa (placas/<id>/placa.json): pin de la FPGA de cada elemento, como en el XDC maestro de Digilent. En los Pmod, pines 1-4 y 7-10.
+# La placa es de cada proyecto ("placa": zybo, nexys4 o nexys4ddr); usa_placa() cambia estas variables y con_placa()
+# lo hace, con un cerrojo, en cada petición. Por defecto, la de ZYBOLAB_PLACA.
+PLACA_DEFECTO = os.environ.get("ZYBOLAB_PLACA", "zybo")
+# Otros elementos de la placa: nombre para los mensajes; los de NO_SIM aún no se simulan (fase N2)
+OTROS = {**{f"seg{c}": f"segmento {c} del display" for c in "ABCDEFG"}, "dp": "punto decimal del display", **{f"an{i}": f"ánodo AN{i} del display" for i in range(8)},
+         "uart_rx": "UART RX (lo que envía el terminal por USB)", "uart_tx": "UART TX (lo que llega al terminal por USB)", "ps2_clk": "PS/2 CLK", "ps2_data": "PS/2 DATA",
+         "vga_hs": "VGA HS", "vga_vs": "VGA VS", "vga_r": "VGA rojo", "vga_g": "VGA verde", "vga_b": "VGA azul", "jxadc": "conector JXADC"}
+NO_SIM = {"ps2_clk": "el teclado PS/2", "ps2_data": "el teclado PS/2", "vga_hs": "la VGA", "vga_vs": "la VGA", "vga_r": "la VGA", "vga_g": "la VGA", "vga_b": "la VGA", "jxadc": "el JXADC"}
+SEG7 = [*(f"seg{c}" for c in "ABCDEFG"), "dp", *(f"an{i}" for i in range(8))]
+
+
+def usa_placa(ident=None):
+    global PLACA, XDC, RELOJ_PIN, RELOJ_MHZ, RELOJ_TXT, PMOD, SW, BTN, LED, PINES, HUECOS, MASAS, SIN_SIM
+    PLACA = placas.carga(ident or PLACA_DEFECTO)
+    XDC, RELOJ_PIN, RELOJ_MHZ = PLACA["xdc"], PLACA["reloj"]["pin"], float(PLACA["reloj"]["mhz"])
+    RELOJ_TXT = f"{RELOJ_MHZ:g} MHz"
+    PMOD = {k: dict(zip((1, 2, 3, 4, 7, 8, 9, 10), v.split())) for k, v in PLACA["pmod"].items()}
+    SW, BTN, LED = ([x[0] for x in PLACA[k]] for k in ("sw", "btn", "led"))
+    PINES = {p: f"{k} pin {n}" for k, v in PMOD.items() for n, p in v.items()}
+    PINES |= {x[0]: x[1] for k in ("sw", "btn", "led") for x in PLACA[k]}
+    SIN_SIM = {}
+    for k, v in PLACA["otros"].items():
+        for i, pk in enumerate(v if isinstance(v, list) else [v]):
+            PINES[pk] = OTROS.get(k, k) + (f" {i}" if isinstance(v, list) else "")
+            if k in NO_SIM:
+                SIN_SIM[pk] = NO_SIM[k]
+    PINES[RELOJ_PIN] = f"reloj de {RELOJ_TXT}"
+    HUECOS = [f"{k}.{f}" for k in PLACA["conectores"] for f in (1, 7)]
+    MASAS = ["ad1.G1", "ad1.G3", "ad1.G4", "ad1.GJ", "da2.G4", "da2.GJ", *(f"{k}.{n}" for k in PMOD for n in (5, 11))]
+
+
+usa_placa()
+_placa_cerrojo = threading.RLock()
+
+
+def con_placa(f):
+    """Ejecuta f con la placa del proyecto (proyecto["placa"]) como placa activa."""
+    @functools.wraps(f)
+    def g(proyecto, *a, **k):
+        ident = (proyecto.get("placa") if isinstance(proyecto, dict) else None) or PLACA_DEFECTO
+        if not isinstance(ident, str) or ident not in placas.disponibles():
+            raise ErrorProyecto("Placa desconocida")
+        with _placa_cerrojo:
+            usa_placa(ident)
+            return f(proyecto, *a, **k)
+    return g
 DISPOSITIVOS = {"ad1": [("CS", "in"), ("D0", "out"), ("D1", "out"), ("SCLK", "in")], "da2": [("SYNC", "in"), ("DINA", "in"), ("DINB", "in"), ("SCLK", "in")]}
 # Pmods sin modelo de protocolo. "in": la FPGA lo maneja (la interfaz lo dibuja a partir de las trazas); "out": el Pmod
 # maneja una entrada de la FPGA (código de entrada para el puente). filas=2: conector de 12 pines, ocupa las dos filas.
@@ -66,7 +105,6 @@ AXI = [("awaddr", "in", 4), ("awvalid", "in", 1), ("awready", "out", 1), ("wdata
        ("wready", "out", 1), ("bresp", "out", 2), ("bvalid", "out", 1), ("bready", "in", 1), ("araddr", "in", 4), ("arvalid", "in", 1),
        ("arready", "out", 1), ("rdata", "out", 32), ("rresp", "out", 2), ("rvalid", "out", 1), ("rready", "in", 1)]
 FORMAS = {"continua": 0, "seno": 1, "cuadrada": 2, "rampa": 3, "ruido": 4}
-MASAS = ["ad1.G1", "ad1.G3", "ad1.G4", "ad1.GJ", "da2.G4", "da2.GJ", *(f"{k}.{n}" for k in ("JA", "JC", "JD", "JE") for n in (5, 11))]
 # Componentes propios del alumno (IP AXI o módulos sin AXI): instancia -> {"top": entidad opcional}
 NOMBRE_PROPIO = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,40}")
 RESERVADOS = {"sistema", "clk", "rst_n", "zl_clk", "zl_rst_n", "gen", "work", "ieee", *BLOQUES}
@@ -120,8 +158,8 @@ def revisa(p):
     destinos = [e for _, e in con if e not in (IRQ_F2P, EXT)]
     if len(destinos) != len(set(destinos)):
         raise ErrorProyecto("Una entrada tiene más de una conexión")
-    rtl = "ps7" not in bloques      # sin el procesador: proyecto solo de PL, como un proyecto RTL de Vivado, con el reloj de K17
-    fclk = 125.0 if rtl else _num((p.get("ps7") or {}).get("fclk", 50), 10, 200, "Frecuencia de FCLK_CLK0 (MHz)")
+    rtl = "ps7" not in bloques      # sin el procesador: proyecto solo de PL, como un proyecto RTL de Vivado, con el reloj de la placa
+    fclk = RELOJ_MHZ if rtl else _num((p.get("ps7") or {}).get("fclk", 50), 10, 200, "Frecuencia de FCLK_CLK0 (MHz)")
     fuentes, total = {}, 0
     for blo, fs in p.get("fuentes", {}).items():
         if blo not in BLOQUES and blo not in propios:
@@ -129,7 +167,7 @@ def revisa(p):
         if blo not in bloques:
             continue
         for n, txt in fs.items():
-            if not re.fullmatch({"ps7": r"[A-Za-z]\w{0,60}\.(c|h)", "pines": r"zybo\.xdc"}.get(blo, r"[A-Za-z]\w{0,60}\.vhdl?"), n):
+            if not re.fullmatch({"ps7": r"[A-Za-z]\w{0,60}\.(c|h)", "pines": re.escape(XDC)}.get(blo, r"[A-Za-z]\w{0,60}\.vhdl?"), n):
                 raise ErrorProyecto(f"Nombre de fichero no admitido: {n}")
             if n.lower() in ("sistema.vhd", "xparameters.h", "xparameters_base.h"):
                 raise ErrorProyecto(f"{n} lo genera ZyboLab; usa otro nombre")
@@ -173,8 +211,8 @@ def revisa(p):
                     raise ErrorProyecto(f"Dos Pmod no pueden ocupar la misma fila del mismo conector ({jx}, pines {f_} a {f_+5})")
                 ocupa[(jx, f_)] = d
     btn = []
-    for i, b in enumerate((list(ins.get("btn") or []) + [None] * 4)[:4]):
-        btn.append((0.0, 0.0) if not b else (_num(b[0], 0, MS_MAX, f"Inicio de BTN{i} (ms)"), _num(b[1], 0, MS_MAX, f"Fin de BTN{i} (ms)")))
+    for (_, nb, *_r), b in zip(PLACA["btn"], (list(ins.get("btn") or []) + [None] * len(BTN))[:len(BTN)]):
+        btn.append((0.0, 0.0) if not b else (_num(b[0], 0, MS_MAX, f"Inicio de {nb} (ms)"), _num(b[1], 0, MS_MAX, f"Fin de {nb} (ms)")))
     pbtn = []
     for i, b in enumerate((list(ins.get("pbtn") or []) + [None] * 4)[:4]):
         pbtn.append((0.0, 0.0) if not b else (_num(b[0], 0, MS_MAX, f"Inicio de BTN{i} del Pmod BTN (ms)"), _num(b[1], 0, MS_MAX, f"Fin de BTN{i} del Pmod BTN (ms)")))
@@ -187,7 +225,8 @@ def revisa(p):
     gi = en.get("giro")
     enc = dict(giro=(0.0, 0.0, 0) if not gi else (*ven(gi[:2], "giro del Pmod ENC"), int(_num(gi[2], -1000, 1000, "Pasos del giro del Pmod ENC"))),
                btn=ven(en.get("btn"), "BTN del Pmod ENC"), sw=int(_num(en.get("sw", 0), 0, 1, "Interruptor del Pmod ENC")))
-    return dict(rx=rx, salida=salida, cab=cab, btn=btn, rebotes=int(bool(ins.get("rebotes"))), pbtn=pbtn, kypd=kypd, enc=enc, psw=int(_num(ins.get("psw", 0), 0, 15, "Interruptores del Pmod SWT")), bloques=bloques, con=con, fuentes=fuentes, gen=gen, sw=int(_num(ins.get("sw", 0), 0, 15, "Interruptores")),
+    return dict(rx=rx, salida=salida, cab=cab, btn=btn, rebotes=int(bool(ins.get("rebotes"))), pbtn=pbtn, kypd=kypd, enc=enc, psw=int(_num(ins.get("psw", 0), 0, 15, "Interruptores del Pmod SWT")), bloques=bloques, con=con, fuentes=fuentes, gen=gen, sw=int(_num(ins.get("sw", 0), 0, (1 << len(SW)) - 1, "Interruptores")),
+                baudios=int(_num(ins.get("baudios", 115200), 300, 3_000_000, "Velocidad del terminal (baudios)")), placa=PLACA["id"],
                 ms=_num(ins.get("ms", 3), 0.1, MS_MAX, "Duración (ms)"), propios=propios, orden=[b for b in orden if b in propios],
                 fclk=int(round(fclk * 1e6)), rtl=rtl, D=None)
 
@@ -385,7 +424,7 @@ def genera_vhdl(ips, p=None):
                 if f in ("clk", "rst_n"):
                     act = "zl_" + f
                 elif k in D["ext"] and D["ext"][k] == D.get("reloj"):
-                    act = "zl_clk"      # el reloj de 125 MHz de la placa (K17), en un diseño solo de PL
+                    act = "zl_clk"      # el reloj de la placa (RELOJ_PIN), en un diseño solo de PL
                 elif isinstance(f, tuple):
                     act = _sig(f[1], f[2])
                 elif k in D["ext"]:
@@ -447,6 +486,7 @@ def genera_cabecera(p, ips):
     r.append("#define DIGITALES() (0u" + "".join(f"|((unsigned)((t->{s}>>{b})&1)<<{k})" for k, (_, s, b, *_r) in enumerate(dig[:MAX_DIG])) + ")")
     r.append("static void ENTRADA(int k,int v){ switch(k){ " + " ".join(f"case {k}: t->{s}=(t->{s}&~(1ull<<{b}))|((uint64_t)v<<{b}); break;" for k, (_, s, b, po, d) in enumerate(dig) if d == "in") + " default: break; } }")
     r.append(f"static const int NDIG={min(len(dig), MAX_DIG)};")
+    r.append("static int LEE(int k){ switch(k){ " + " ".join(f"case {k}: return (int)((t->{s}>>{b})&1);" for k, (_, s, b, po, d) in enumerate(dig) if d == "out") + " default: return 0; } }")
     sen = lambda i: f"{i}_irq" if isinstance(i, str) else f"irq_{i[0]}_{i[1]}".lower()
     r.append("#define IRQS(a) do{ " + " ".join(f"(a)->registerInterrupt(&t->{sen(i)},{n-61});" for i, n in irqs(p, ips).items()) + " }while(0)")
     return "\n".join(r) + "\n"
@@ -512,7 +552,7 @@ def externos(p, ips):
 def lee_xdc(txt, puertos):
     """Devuelve {pin: puerto} y los mensajes. Admite el formato del XDC de Digilent."""
     asig, m, iost = {}, [], set()
-    di = lambda niv, t, l: m.append(dict(nivel=niv, texto=t, origen="XDC", fichero="zybo.xdc", linea=l, col=1))
+    di = lambda niv, t, l: m.append(dict(nivel=niv, texto=t, origen="XDC", fichero=XDC, linea=l, col=1))
     for n, l in enumerate(txt.splitlines(), 1):
         l = l.split("#", 1)[0].strip().rstrip(";").strip()
         if not l or not l.startswith("set_property"):
@@ -556,12 +596,12 @@ def lee_xdc(txt, puertos):
         if com:
             ls = sorted(coment[po] for po in com)
             donde = f"la línea {ls[0]}" if len(ls) == 1 else f"las líneas {ls[0]} a {ls[-1]}"
-            m.append(dict(nivel="error", origen="XDC", fichero="zybo.xdc", linea=ls[0], col=1,
-                          texto=f"Sin pin asignado: {lista(com)}. Sus líneas están comentadas en zybo.xdc ({donde}): quita el # del principio. Sin pines, Vivado no generaría el bitstream."))
+            m.append(dict(nivel="error", origen="XDC", fichero=XDC, linea=ls[0], col=1,
+                          texto=f"Sin pin asignado: {lista(com)}. Sus líneas están comentadas en {XDC} ({donde}): quita el # del principio. Sin pines, Vivado no generaría el bitstream."))
         sin = [po for po in faltan if po not in coment]
         if sin:
-            m.append(dict(nivel="error", origen="XDC", fichero="zybo.xdc", linea=1, col=1,
-                          texto=f"Sin pin asignado: {lista(sin)}. Añade a zybo.xdc una línea set_property -dict {{ PACKAGE_PIN ... IOSTANDARD LVCMOS33 }} [get_ports {{ ... }}] para cada uno; Vivado no generaría el bitstream."))
+            m.append(dict(nivel="error", origen="XDC", fichero=XDC, linea=1, col=1,
+                          texto=f"Sin pin asignado: {lista(sin)}. Añade a {XDC} una línea set_property -dict {{ PACKAGE_PIN ... IOSTANDARD LVCMOS33 }} [get_ports {{ ... }}] para cada uno; Vivado no generaría el bitstream."))
     return asig, m
 
 
@@ -573,39 +613,39 @@ def fuente_analogica(cab, punto):
 
 
 def reloj(p, D, xdc, res):
-    """Diseño solo de PL: el puerto que el XDC pone en K17 es el reloj de 125 MHz de la placa."""
-    err = lambda t: res["mensajes"].append(dict(nivel="error", origen="XDC", fichero="zybo.xdc", linea=1, col=1, texto=t))
+    """Diseño solo de PL: el puerto que el XDC pone en el pin del reloj (K17 en la Zybo) es el reloj de la placa."""
+    err = lambda t: res["mensajes"].append(dict(nivel="error", origen="XDC", fichero=XDC, linea=1, col=1, texto=t))
     for l in xdc.splitlines():
         l = l.split("#", 1)[0]
-        g = re.search(r"PACKAGE_PIN\s+K17\b.*\[\s*get_ports\s+(?:\{\s*([^{}\s]+)\s*\}|([^\s\]{}]+))\s*\]", l, re.I)
+        g = re.search(r"PACKAGE_PIN\s+" + re.escape(RELOJ_PIN) + r"\b.*\[\s*get_ports\s+(?:\{\s*([^{}\s]+)\s*\}|([^\s\]{}]+))\s*\]", l, re.I)
         if g:
             po = g[1] or g[2]
             k = next((k for k, v in D.get("ext", {}).items() if v == po), None)
             x = k and next(y for y in D["ifz"][k[0]]["puertos"] if y["nombre"].lower() == k[1])
             if not x:
-                err(f"K17 (el reloj de 125 MHz) está asignado a {po}, que no es un puerto de tu diseño."); return
+                err(f"{RELOJ_PIN} (el reloj de {RELOJ_TXT}) está asignado a {po}, que no es un puerto de tu diseño."); return
             if x["dir"] != "in" or x["ancho"] != 1:
-                err(f"{po} está en K17, el reloj de 125 MHz de la placa: tiene que ser una entrada de 1 bit."); return
+                err(f"{po} está en {RELOJ_PIN}, el reloj de {RELOJ_TXT} de la placa: tiene que ser una entrada de 1 bit."); return
             D["reloj"] = po; return
-    # sin K17 vale un diseño combinacional; el error solo si hay una entrada de 1 bit que parece un reloj
+    # sin reloj vale un diseño combinacional; el error solo si hay una entrada de 1 bit que parece un reloj
     if not any(re.fullmatch(r"(clk|clock|reloj)\w*|\w*_(clk|clock|reloj)", po, re.I) and next((y for y in D["ifz"][k[0]]["puertos"] if y["nombre"].lower() == k[1]), {}).get("dir") == "in"
                for k, po in D.get("ext", {}).items()):
         return
-    err("Sin el procesador, el reloj de la PL es el de 125 MHz de la placa (K17), y zybo.xdc no se lo asigna a ningún puerto. "
-        "Quita el # de la línea de K17 en zybo.xdc y pon el nombre de tu puerto de reloj, o añade set_property -dict { PACKAGE_PIN K17 IOSTANDARD LVCMOS33 } [get_ports { clk }].")
+    err(f"Sin el procesador, el reloj de la PL es el de {RELOJ_TXT} de la placa ({RELOJ_PIN}), y {XDC} no se lo asigna a ningún puerto. "
+        f"Quita el # de la línea de {RELOJ_PIN} en {XDC} y pon el nombre de tu puerto de reloj, o añade set_property -dict {{ PACKAGE_PIN {RELOJ_PIN} IOSTANDARD LVCMOS33 }} [get_ports {{ clk }}].")
 
 
 def rutas(p, ips, res):
     """Resuelve placa + cables + XDC: de donde sale cada entrada de los Pmod y de la FPGA."""
     D = p.get("D") or {}
-    xdc = p["fuentes"].get("pines", {}).get("zybo.xdc", "")
+    xdc = p["fuentes"].get("pines", {}).get(XDC, "")
     if p.get("rtl"):
         reloj(p, D, xdc, res)
     dig, ext = digitales(ips, p), externos(p, ips)
     propios_ext = set((D.get("ext") or {}).values())   # GHDL conserva las mayúsculas: CS_0
     puertos = {d[3]: k for k, d in enumerate(dig) if d[3] and (d[1] in propios_ext or any(d[1].startswith(i + "_") for i in ext))}
     if len(dig) > MAX_DIG:
-        res["mensajes"].append(dict(nivel="aviso", origen="Simulación", texto=f"Hay {len(dig)} señales externas; el analizador lógico muestra las {MAX_DIG} primeras (las demás se simulan igual)."))
+        res["mensajes"].append(dict(nivel="aviso" if PLACA["id"] == "zybo" else "info", origen="Simulación", texto=f"Hay {len(dig)} señales externas; el analizador lógico muestra las {MAX_DIG} primeras (las demás se simulan igual" + ("" if PLACA["id"] == "zybo" else ", y los LEDs, el display y el UART se ven en el banco") + ")."))
     if D.get("reloj"):
         puertos[D["reloj"]] = None
     asig, m = lee_xdc(xdc, puertos)
@@ -615,14 +655,31 @@ def rutas(p, ips, res):
     idx = {pk: puertos[po] for pk, po in asig.items()}
     res["pines"] = {pk: dict(senal=dig[k][0], dir=dig[k][4]) for pk, k in idx.items()}
     ent = {k: 0 for k, d in enumerate(dig) if d[4] == "in"}
-    for lista, base in ((SW, 1), (BTN, 5)):
-        for i, pk in enumerate(lista):
-            if pk in idx:
-                if dig[idx[pk]][4] == "in":
-                    ent[idx[pk]] = base + i
-                else:
-                    av(f"{dig[idx[pk]][3]} es una salida y está asignada a {PINES[pk]}: cortocircuito en la placa real.")
-    dev = {}
+    # Entradas de la placa (los códigos los entiende entradas() en nativo/puente.cpp): 100+i SW, 120+i botón, 140+i botón
+    # activo a nivel bajo (CPU_RESET de la Nexys), 160 la línea RX del UART por USB
+    O = PLACA["otros"]
+    for pk, cod in [*((pk, 100 + i) for i, pk in enumerate(SW)), *((b[0], (140 if "baja" in b[2:] else 120) + i) for i, b in enumerate(PLACA["btn"])),
+                    *([(O["uart_rx"], 160)] if "uart_rx" in O else [])]:
+        if pk in idx:
+            if dig[idx[pk]][4] == "in":
+                ent[idx[pk]] = cod
+            else:
+                av(f"{dig[idx[pk]][3]} es una salida y está asignada a {PINES[pk]}: cortocircuito en la placa real.")
+    # Salidas de la placa que se leen en el puente (sin el límite del analizador): LEDs, display y UART TX
+    def sale(pk):
+        if pk not in idx:
+            return -1
+        if dig[idx[pk]][4] != "out":
+            av(f"{dig[idx[pk]][3]} es una entrada y está asignada a {PINES[pk]}, que es una salida de la FPGA: no recibirá nada.")
+            return -1
+        return idx[pk]
+    placa_dev = dict(led=[sale(pk) for pk in LED] if PLACA["id"] != "zybo" else [], seg=[sale(O[k]) if k in O else -1 for k in SEG7],
+                     utx=sale(O["uart_tx"]) if "uart_tx" in O else -1)
+    if any(k >= 0 for k in placa_dev["seg"][:8]) and all(k < 0 for k in placa_dev["seg"][8:]):
+        av("Display: hay segmentos asignados pero ningún ánodo (AN0 a AN7). Sin un ánodo a 0 no se enciende ningún dígito.")
+    for que in sorted({SIN_SIM[pk] for pk in idx if pk in SIN_SIM}):
+        av(f"ZyboLab todavía no simula {que}: sus señales se ven en el analizador lógico, pero no en el banco.")
+    dev = {"_placa": placa_dev}
     for d, pat in DISPOSITIVOS.items():
         h, n = p["cab"][d], "Pmod " + d.upper()
         if not h:
@@ -631,14 +688,14 @@ def rutas(p, ips, res):
                 av(f"{n}: el cable no está enchufado a ningún conector.")
             continue
         jx, fila = h.split("."); dev[d] = {}
-        if jx == "JF":
-            av(f"{n}: JF está unido a la PS (MIO); desde la PL no se puede usar."); continue
+        if jx in PLACA["conectores_ps"]:
+            av(f"{n}: {jx} está unido a la PS (MIO); desde la PL no se puede usar."); continue
         if not any(PMOD[jx][int(fila) + q] in idx for q in range(4)):
-            av(f"{n}: está en {jx}, pines {fila} a {int(fila)+3}, pero zybo.xdc no asigna ningún puerto a esos pines. Cambia el cable de conector o corrige el XDC."); continue
+            av(f"{n}: está en {jx}, pines {fila} a {int(fila)+3}, pero {XDC} no asigna ningún puerto a esos pines. Cambia el cable de conector o corrige el XDC."); continue
         for q, (nom, dr) in enumerate(pat):
             pk = PMOD[jx][int(fila) + q]; k = idx.get(pk)
             if k is None:
-                av(f"{n}: a {nom} no le llega ninguna señal ({jx} pin {int(fila)+q}, {pk}). Revisa zybo.xdc o cambia el cable de conector.")
+                av(f"{n}: a {nom} no le llega ninguna señal ({jx} pin {int(fila)+q}, {pk}). Revisa {XDC} o cambia el cable de conector.")
             elif dr == "in" and dig[k][4] == "in":
                 av(f"{n}: {nom} espera una señal, pero {dig[k][3]} es una entrada de la FPGA ({pk}).")
             elif dr == "out" and dig[k][4] == "out":
@@ -654,11 +711,11 @@ def rutas(p, ips, res):
         if not h:
             continue
         jx, fila = h.split(".")
-        if jx == "JF":
-            av(f"{n}: JF está unido a la PS (MIO); desde la PL no se puede usar."); continue
+        if jx in PLACA["conectores_ps"]:
+            av(f"{n}: {jx} está unido a la PS (MIO); desde la PL no se puede usar."); continue
         nums = (1, 2, 3, 4, 7, 8, 9, 10) if x["filas"] == 2 else tuple(int(fila) + q for q in range(4))
         if not any(PMOD[jx][q] in idx for q in nums):
-            av(f"{n}: está en {jx}, pero zybo.xdc no asigna ningún puerto a sus pines. Cambia el cable de conector o corrige el XDC."); continue
+            av(f"{n}: está en {jx}, pero {XDC} no asigna ningún puerto a sus pines. Cambia el cable de conector o corrige el XDC."); continue
         for q, (nom, dr) in zip(nums, x["pines"]):
             pk = PMOD[jx][q]; k = idx.get(pk)
             if k is None:
@@ -707,7 +764,9 @@ def comprueba_diagrama(p):
     m, b, c = [], p["bloques"], set(p["con"])
     av = lambda nivel, t: m.append(dict(nivel=nivel, texto=t, origen="Diagrama"))
     ips = [i for i in IPS if i in b]
-    if "ps7" not in b and ips:
+    if "ps7" in b and not PLACA["procesador"]:
+        av("error", f"La {PLACA['nombre']} no tiene procesador ARM: quita el ZYNQ7 Processing System y haz un proyecto solo de PL (reloj de {RELOJ_TXT} en {RELOJ_PIN}).")
+    elif "ps7" not in b and ips:
         av("error", f"{', '.join(ips)} se maneja desde el procesador por AXI: añade el ZYNQ7 Processing System o quita el módulo.")
     if not ips and not p["orden"]:
         av("error", "Añade al menos un módulo al diagrama.")
@@ -953,10 +1012,11 @@ def prepara(p, ips, so, elf, d, ruta, final):
     """conf.txt y run.resc. final: lo que se ejecuta tras cargar el programa (tiempos y quit, o nada en una sesión)."""
     ent, dev, ana_src = ruta
     g = p["gen"]; pin = lambda d_, n: (dev.get(d_) or {}).get(n, -1)
-    (d / "conf.txt").write_text(" ".join(map(str, [*g[0], *g[1], *ana_src, p["sw"], *(x for b in p["btn"] for x in b),
+    (d / "conf.txt").write_text(" ".join(map(str, [*g[0], *g[1], *ana_src, p["sw"], *(x for b in (p["btn"] + [(0.0, 0.0)] * 4)[:4] for x in b),
         *(pin("ad1", n) for n in ("CS", "SCLK")), *(pin("da2", n) for n in ("SYNC", "SCLK", "DINA", "DINB")), len(ent), *(x for kv in ent.items() for x in kv),
         p["psw"], *(x for b in p["pbtn"] for x in b), *(pin("kypd", f"COL{i}") for i in (1, 2, 3, 4)), *(x for b in p["kypd"] for x in b),
-        *p["enc"]["giro"], *p["enc"]["btn"], p["enc"]["sw"], *(pin("cls", n) for n in ("SS", "MOSI", "SCK")), *(pin("oled", n) for n in ("CS", "SDIN", "SCLK", "DC", "RES", "VBATC", "VDDC")), *(pin("hb5", n) for n in ("DIR", "EN")), p.get("rebotes", 0)])))
+        *p["enc"]["giro"], *p["enc"]["btn"], p["enc"]["sw"], *(pin("cls", n) for n in ("SS", "MOSI", "SCK")), *(pin("oled", n) for n in ("CS", "SDIN", "SCLK", "DC", "RES", "VBATC", "VDDC")), *(pin("hb5", n) for n in ("DIR", "EN")), p.get("rebotes", 0),
+        p["baudios"], len(p["btn"]), *(x for b in p["btn"] for x in b), len(dev["_placa"]["led"]), *dev["_placa"]["led"], *dev["_placa"]["seg"], dev["_placa"]["utx"]])))
     n = max(1, len(irqs(p, ips)))
     gic = ("0 -> gic@29" if n == 1 else f"[0-{n-1}] -> gic@[29-{28+n}]")
     fin = max([b for b, _ in mapa_axi(p, ips)] + [BASE_AXI + 0x20000]) + 0x10000 - BASE_AXI   # hasta el último IP
@@ -1010,6 +1070,12 @@ def protocolo(txt, ips, dev, res, sm, antes=None):
             if n_ > a.get("dir_en", 0):
                 sm("aviso", f"Pmod HB5: DIR ha cambiado {n_ - a.get('dir_en', 0)} veces con EN a 1. En la placa real eso puede cortocircuitar el puente en H: pon EN a 0, cambia DIR y vuelve a activar EN.")
             continue
+        if x[0] == "UARTX" and len(x) == 4:
+            by, er, bd = map(int, x[1:]); a = (antes or {}).get("UART", {})
+            res["protocolo"]["UART"] = dict(bytes=by, errores=er)
+            if er > a.get("errores", 0):
+                sm("aviso", f"UART: {er - a.get('errores', 0)} {'byte' if er - a.get('errores', 0) == 1 else 'bytes'} con error de trama (el bit de parada no estaba a 1). ¿Coinciden la velocidad del terminal ({bd} baudios) y la de tu diseño?")
+            continue
         if x[0] == "OLEDX" and len(x) == 4 and "OLED" in res["protocolo"]:
             sv, mo, ns = map(int, x[1:]); a = (antes or {}).get("OLED", {})
             res["protocolo"]["OLED"].update(sin_vdd=sv, mal_on=mo, nosim=ns)
@@ -1047,7 +1113,8 @@ def ejecuta(p, ips, so, elf, d, res, ruta):
         res["mensajes"].append(dict(nivel="error", origen="Simulación", texto=AVISO_LARGO)); return
     if solo:
         try:
-            r = subprocess.run([solo], input=f"run {round(p['ms'] * p['fclk'] / 1000)} {d / 'fin'}\nquit\n", cwd=d, env=env, capture_output=True, text=True, timeout=90)
+            rx = f"rx {round(p['rx']['ms'] * p['fclk'] / 1000)} {p['rx']['texto'].encode('latin-1').hex()}\n" if p["rtl"] and p["rx"]["texto"] else ""
+            r = subprocess.run([solo], input=f"{rx}run {round(p['ms'] * p['fclk'] / 1000)} {d / 'fin'}\nquit\n", cwd=d, env=env, capture_output=True, text=True, timeout=90)
             log, rc = r.stdout + r.stderr + ("Machine paused" if (d / "fin").exists() else ""), r.returncode
         except subprocess.TimeoutExpired:
             log, rc = "", None
@@ -1075,6 +1142,8 @@ def ejecuta(p, ips, so, elf, d, res, ruta):
     res["trazas"]["cls"] = cls_trazas(lee("cls.csv").splitlines(), 0)[0]
     res["trazas"]["oled"] = oled_trazas(lee("oled.csv").splitlines(), 0)[0]
     res["trazas"]["motor"] = motor_trazas(lee("motor.csv").splitlines(), 0)[0]
+    res["trazas"]["leds"] = serie_trazas(lee("leds.csv").splitlines(), 0, n=1)[0]
+    res["trazas"]["seg7"] = serie_trazas(lee("seg7.csv").splitlines(), 0, n=8)[0]
     res["trazas"].update(depura_trazas(lee("ila.csv").splitlines(), lee("axi.csv").splitlines(), lee_ila(so), sm)[0])
 
 
@@ -1089,6 +1158,22 @@ def cls_trazas(lineas, c0, c1=None, previo=None):
         c = int(x[0]); t = bytes.fromhex(x[2]).decode("latin-1"); e = [int(x[1]), t[:16], t[16:]]
         if c < c0: ult = e
         elif c1 is None or c < c1: sal.append([c - c0, *e])
+    if sal and sal[0][0] == 0 or ult is None:
+        return sal, (sal[-1][1:] if sal else ult)
+    return [[0, *ult], *sal], (sal[-1][1:] if sal else ult)
+
+
+def serie_trazas(lineas, c0, c1=None, previo=None, n=1):
+    """Líneas «ciclo,v1,...,vn» del puente (LEDs y display de la placa): [ciclo relativo a c0, v1, ..., vn]."""
+    ult, sal = previo, []
+    for l in lineas:
+        x = l.split(",")
+        if len(x) != n + 1 or not x[0].isdigit():
+            continue
+        c, e = int(x[0]), [int(v) for v in x[1:]]
+        if c < c0: ult = e
+        elif c1 is None or c < c1: sal.append([c - c0, *e])
+    sal = sal[:LIM_TRAZAS]
     if sal and sal[0][0] == 0 or ult is None:
         return sal, (sal[-1][1:] if sal else ult)
     return [[0, *ult], *sal], (sal[-1][1:] if sal else ult)
@@ -1149,6 +1234,7 @@ def depura_trazas(lin_i, lin_x, sondas, sm, c0=0, c1=None, previo=None):
     return dict(ila=dict(sondas=sondas, inicio=[[k, v] for k, v in sorted(ini.items())], cambios=cam), axi=axi), ini
 
 
+@con_placa
 def simula(proyecto):
     p = revisa(proyecto)
     res = dict(ok=False, mensajes=comprueba_diagrama(p), uart="", trazas=None, protocolo={}, pines={})
@@ -1173,6 +1259,7 @@ def simula(proyecto):
     return res
 
 
+@con_placa
 def generados(proyecto):
     """Ficheros que se muestran en solo lectura."""
     p = revisa(proyecto)
@@ -1224,10 +1311,16 @@ def interfaz(fuentes, top=None):
 
 
 def catalogo(profesor=False):
+    with _placa_cerrojo:
+        usa_placa()
+        return _catalogo(profesor)
+
+
+def _catalogo(profesor):
     lee = lambda c, f: (AQUI / c / f).read_text(encoding="utf-8")
     r = {i: {f: lee("modulos", f) for f in IPS[i]["ficheros"]} for i in IPS if not IPS[i].get("cerrado")}
     r["ps7"] = {"main.c": lee("modulos", "main.c")}
-    r["pines"] = {"zybo.xdc": lee("modulos", "zybo.xdc")}
+    r["pines"] = {XDC: lee("modulos", XDC)}
     sol = {}
     if profesor and (AQUI / "soluciones").is_dir():
         sol = {i: {f: lee("soluciones", f) for f in fs if (AQUI / "soluciones" / f).exists()} for i, fs in r.items()}
@@ -1273,4 +1366,16 @@ def catalogo(profesor=False):
                                     fuentes={"mot": {"hb5_demo.vhd": lee("soluciones/ejemplos/hb5", "hb5_demo.vhd")}, "pines": {"zybo.xdc": lee("soluciones/ejemplos/hb5", "zybo.xdc")}},
                                     conexiones=[], banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1=None, m1=None, s2=None, m2=None, hb5="JE.1", **{"8ld": "JC.1"}),
                                     bdir=dict(hb5=True, **{"8ld": True}), ins=dict(ms=300, sw=9, psw=0, btn=[None] * 4)))})
-    return dict(plantillas=r, soluciones=sol, ejemplos=ej, xdc_rtl=lee("modulos", "zybo_rtl.xdc"))
+        # Nexys 4 y Nexys 4 DDR (fase N1): proyecto solo de PL con la placa en el proyecto
+        PN = [["clk", "in", 1], ["cpu_resetn", "in", 1], ["btnc", "in", 1], ["sw", "in", 16], ["led", "out", 16], ["seg", "out", 7], ["dp", "out", 1], ["an", "out", 8], ["uart_rx", "in", 1], ["uart_tx", "out", 1]]
+        for i, nom in (("nexys4", "Nexys 4"), ("nexys4ddr", "Nexys 4 DDR")):
+            q = placas.carga(i)
+            ej[i] = dict(titulo=f"Contador y eco ({nom})", placa=i,
+                         texto=f"Proyecto solo de PL para la {nom}, con el reloj de 100 MHz en {q['reloj']['pin']}: un contador hexadecimal en el display de 8 dígitos, los LEDs siguen a los interruptores, CPU_RESET pone la cuenta a cero y lo que escribas en el terminal (115200 baudios) vuelve como eco.",
+                         proyecto=dict(placa=i, bloques=["pines", "demo"], conexiones=[], mesa=[],
+                                       propios={"demo": dict(top="nexys_demo", axi=False, puertos=PN)},
+                                       fuentes={"demo": {"nexys_demo.vhd": lee("soluciones/ejemplos/nexys", "nexys_demo.vhd")}, "pines": {q["xdc"]: lee("soluciones/ejemplos/nexys", q["xdc"])}},
+                                       banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1=None, m1=None, s2=None, m2=None),
+                                       tx="Hola", ins=dict(ms=20, sw=0xA5C3, psw=0, btn=[None] * len(q["btn"]))))
+    pl = {i: dict(placas.publica(q), plantilla=lee("modulos", q["xdc_rtl"])) for i in placas.disponibles() for q in [placas.carga(i)]}
+    return dict(plantillas=r, soluciones=sol, ejemplos=ej, xdc_rtl=lee("modulos", PLACA["xdc_rtl"]), placa=placas.publica(PLACA), placas=pl, placa_defecto=PLACA_DEFECTO)

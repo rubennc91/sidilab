@@ -24,6 +24,21 @@ def tramas(r, pre):
         ant = v
     return out
 if __name__ == "__main__":
+    # Perfil de placa (placas/zybo/placa.json): los mismos pines y reloj que antes de separar las placas
+    import placas
+    assert motor.PLACA["id"] == "zybo" and motor.XDC == "zybo.xdc" and (motor.RELOJ_PIN, motor.RELOJ_MHZ) == ("K17", 125.0)
+    assert motor.PMOD["JC"][1] == "V15" and motor.PMOD["JE"][10] == "Y17" and motor.SW == ["G15", "P15", "W13", "T16"] and motor.BTN[3] == "Y16"
+    assert motor.PINES["M17"] == "LD6 azul" and motor.PINES["K17"] == "reloj de 125 MHz" and len(motor.PINES) == 4 * 8 + 4 + 4 + 7 + 1
+    assert motor.HUECOS[-1] == "JF.7" and len(motor.HUECOS) == 10 and cat["placa"]["id"] == "zybo" and "zybo.xdc" in cat["plantillas"]["pines"]
+    for ident, pines in (("nexys4", ("U9", "E16", "B13", "T8")), ("nexys4ddr", ("J15", "N17", "C17", "H17"))):   # SW0, BTNC, JA1 y LD0
+        q = placas.carga(ident); assert q["reloj"] == dict(pin="E3", mhz=100) and q["procesador"] is None and len(q["sw"]) == 16 and len(q["led"]) == 22
+        assert (q["sw"][0][0], q["btn"][0][0], q["pmod"]["JA"].split()[0], q["led"][0][0]) == pines and q["btn"][0][1] == "BTNC", (ident, q["sw"][0], q["btn"][0])
+        todos = [x[0] for k in ("sw", "btn", "led") for x in q[k]] + " ".join(q["pmod"].values()).split()
+        assert len(todos) == len(set(todos)) and (motor.AQUI / "modulos" / q["xdc"]).is_file(), f"{ident}: pines repetidos o sin XDC"
+    for mal in ("../zybo", "nexys9"):
+        try: placas.carga(mal); raise SystemExit("placa desconocida aceptada")
+        except ValueError: pass
+    print("    placa:", motor.PLACA["nombre"], "| disponibles:", placas.disponibles())
     r = corre("solución", proy(True)); assert r["ok"] and "100 muestras" in r["uart"]
     a, d = tramas(r, ("ad1_cs", "ad1_sclk", "ad1_d0", "ad1_d1")), tramas(r, ("da2_sync", "da2_sclk", "da2_dina", "da2_dinb"))
     n = min(len(a), len(d)); assert n > 250 and all(a[i][0] == d[i][0] and d[i][1] == 4095 - a[i][0] for i in range(n-1)), "DAC != ADC"
@@ -220,6 +235,29 @@ if __name__ == "__main__":
     r = corre("solo PL sin K17", {**pr, "fuentes": {**pr["fuentes"], "pines": {"zybo.xdc": xr.replace("set_property -dict { PACKAGE_PIN K17", "#set_property -dict { PACKAGE_PIN K17")}}})
     assert not r["ok"] and any("K17" in m["texto"] for m in r["mensajes"]), r["mensajes"]
     print("    proyecto solo de PL: reloj de 125 MHz en K17, LEDs", fin)
+    # Nexys 4 y Nexys 4 DDR (fase N1): la placa va en el proyecto. Display de 8 dígitos, LEDs, interruptores, CPU_RESET y eco por UART
+    CIFRA = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71]
+    EN = motor.AQUI / "soluciones" / "ejemplos" / "nexys"; vn = (EN / "nexys_demo.vhd").read_text(encoding="utf-8")
+    for ident in ("nexys4", "nexys4ddr"):
+        q = cat["placas"][ident]
+        pn = dict(placa=ident, bloques=["pines", "demo"], propios={"demo": {}}, conexiones=[], uart_rx=dict(texto="Hola", ms=0.2), instrumentos=dict(ms=12.5, sw=0xA5C3),
+                  fuentes={"demo": {"nexys_demo.vhd": vn}, "pines": {q["xdc"]: (EN / f"{ident}.xdc").read_text(encoding="utf-8")}})
+        r = corre(f"{q['nombre']}: cuenta, LEDs y eco", pn); T = r["trazas"]
+        assert r["ok"] and r["solo_pl"] and T["fclk"] == 100_000_000 and r["uart"] == "Hola" and r["protocolo"]["UART"] == dict(bytes=4, errores=0), (r["mensajes"], r["uart"])
+        assert T["leds"][-1][1] & 0xFFFF == 0xA5C3 and T["seg7"][-1][1:] == [CIFRA[0xB]] + [CIFRA[0]] * 7, (T["leds"][-1], T["seg7"][-1])
+        assert not any(m["nivel"] == "aviso" for m in r["mensajes"]), r["mensajes"]
+        r = corre(f"{q['nombre']}: CPU_RESET de 5 a 7 ms", {**pn, "instrumentos": dict(pn["instrumentos"], btn=[None] * 5 + [[5, 7]])})
+        assert r["trazas"]["seg7"][-1][1] == CIFRA[4], r["trazas"]["seg7"][-1]
+        r = corre(f"{q['nombre']}: terminal a 230400 baudios", {**pn, "instrumentos": dict(pn["instrumentos"], baudios=230400)})
+        assert r["uart"] != "Hola" and any("error de trama" in m["texto"] for m in r["mensajes"]), (r["uart"], r["mensajes"])
+        r = corre(f"{q['nombre']}: con el procesador", {**pn, "bloques": ["ps7", "pines", "demo"]})
+        assert not r["ok"] and any("no tiene procesador" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+    import sesion
+    r = sesion.inicia({**pn, "instrumentos": dict(pn["instrumentos"], ms=3), "uart_rx": None}); assert r["ok"] and r["sesion"] and r["uart"] == "", (r["mensajes"], r["uart"])
+    r = sesion.avanza({**pn, "instrumentos": dict(pn["instrumentos"], ms=3, sw=0x0F0F), "uart_rx": dict(texto="eco", ms=0)})
+    assert r["uart"] == "eco" and r["trazas"]["leds"][-1][1] & 0xFFFF == 0x0F0F and r["trazas"]["seg7"][-1][1] in (CIFRA[4], CIFRA[5]), (r["uart"], r["trazas"]["leds"][-1:], r["trazas"]["seg7"][-1:])
+    sesion.para()
+    print("    Nexys 4 y Nexys 4 DDR: display, LEDs, CPU_RESET, eco por UART (también en sesión continua) y aviso de baudios")
     ej = cat["ejemplos"]["hb5"]["proyecto"]; ph = dict(bloques=ej["bloques"], propios={"mot": {}}, fuentes=ej["fuentes"], conexiones=[], banco=ej["banco"], instrumentos=ej["ins"])
     t = time.time(); r = corre("ejemplo del HB5", ph); dt = time.time() - t; s = r["trazas"]["senales"]; mt = r["trazas"]["motor"]
     li = [s.index(f"led{i}") for i in range(8)]; v = sum((r["trazas"]["digital"][-1][1] >> k & 1) << i for i, k in enumerate(li))
