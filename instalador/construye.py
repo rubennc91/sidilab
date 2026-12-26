@@ -52,7 +52,7 @@ def main():
         if any(n.lstrip("./") == "app/soluciones" or n.lstrip("./").startswith("app/soluciones/") for n in tf.getnames()):
             sys.exit("La imagen lleva app/soluciones: no se reparte.")
         anade(tf, "etc/wsl.conf", (AQUI / "wsl.conf").read_bytes())
-        v = {"imagen": IMAGEN, "digest": r["digest"], "capas": r["capas"], "base": base}
+        v = {"imagen": IMAGEN, "digest": r["digest"], "capas": r["capas"], "base": base, "fecha": r.get("fecha", "")}
         anade(tf, "etc/zybolab/version.json", json.dumps(v, indent=1).encode())
     hoy = datetime.date.today()
     print(f"{tar.name}: {tar.stat().st_size / 1e9:.2f} GB")
