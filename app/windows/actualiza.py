@@ -143,7 +143,7 @@ def _aplica_capa(tf, raiz):
 def aplica():
     v = instalada()
     if not v:
-        return "SiDiLab no está instalado con el instalador de Windows."
+        return "SiDiLab URJC no está instalado con el instalador de Windows."
     tok = _token()
     r = remota(tok)
     if r["digest"] == v["digest"]:
@@ -197,7 +197,7 @@ if __name__ == "__main__":
             e = aplica()
         except Exception as x:
             e = f"No se ha podido actualizar ({x}). Se mantiene la versión anterior."
-        print(e or "SiDiLab está actualizado.")
+        print(e or "SiDiLab URJC está actualizado.")
         sys.exit(1 if e else 0)
     elif op == "--version" and len(sys.argv) > 2:
         tok = _token()

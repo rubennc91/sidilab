@@ -4,7 +4,7 @@
 
 1. Descarga ghcr.io/rubennc91/sidilab:latest (la publicada, sin soluciones) y la exporta como sistema de ficheros.
 2. Le añade /etc/wsl.conf y /etc/sidilab/version.json (capas instaladas, para las actualizaciones).
-3. Compila sidilab.iss con Inno Setup: %LOCALAPPDATA%\\SiDiLab-construccion\\SiDiLab-instalador.exe.
+3. Compila sidilab.iss con Inno Setup: %LOCALAPPDATA%\\SiDiLab-construccion\\SiDiLab-URJC-instalador.exe.
 
 Publica antes la imagen (LEEME.md): el instalador lleva lo que haya en el registro, no lo de app/.
 """
@@ -60,7 +60,7 @@ def main():
     if not c:
         sys.exit("Falta Inno Setup 6 (https://jrsoftware.org/isinfo.php) para compilar sidilab.iss.")
     subprocess.run([c, "/Q", f"/O{SAL}", f"/DVersion={hoy.year}.{hoy.month}.{hoy.day}", f"/DTar={tar}", str(AQUI / "sidilab.iss")], check=True)
-    exe = SAL / "SiDiLab-instalador.exe"
+    exe = SAL / "SiDiLab-URJC-instalador.exe"
     print(f"{exe}: {exe.stat().st_size / 1e6:.0f} MB")
 
 

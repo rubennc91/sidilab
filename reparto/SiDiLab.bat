@@ -1,7 +1,7 @@
 @echo off
 rem SiDiLab para alumnos con Docker Desktop. Solo hace falta este fichero.
 chcp 65001 >nul
-title SiDiLab
+title SiDiLab URJC
 set "IMAGEN=ghcr.io/rubennc91/sidilab:latest"
 set "PUERTO=8000"
 
