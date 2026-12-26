@@ -1,8 +1,8 @@
-# ZyboLab en un contenedor: Windows, macOS (Intel) o Linux con Docker.
-#   docker build -t zybolab .                                  (imagen de alumno: sin soluciones)
-#   docker build --target profesor -t zybolab-profesor .       (con soluciones y pruebas)
-#   docker run --rm -p 127.0.0.1:8000:8000 zybolab
-#   docker run --rm -p 127.0.0.1:8000:8000 zybolab-profesor --profesor
+# SiDiLab en un contenedor: Windows, macOS (Intel) o Linux con Docker.
+#   docker build -t sidilab .                                  (imagen de alumno: sin soluciones)
+#   docker build --target profesor -t sidilab-profesor .       (con soluciones y pruebas)
+#   docker run --rm -p 127.0.0.1:8000:8000 sidilab
+#   docker run --rm -p 127.0.0.1:8000:8000 sidilab-profesor --profesor
 FROM ubuntu:24.04 AS profesor
 # Sin paquetes recomendados y solo con la biblioteca ARM del Cortex-A9 (thumb/v7-a+fp/hard): de 5 GB a una fracción.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git python3 make g++ ghdl ghdl-mcode verilator gcc-arm-none-eabi libnewlib-arm-none-eabi gdb-multiarch iproute2 libicu74 \
@@ -18,7 +18,7 @@ RUN git clone -q --depth 1 --branch xilinx-v2019.2 --filter=blob:none --sparse h
  && cd /opt/embeddedsw && git sparse-checkout set lib/bsp/standalone XilinxProcessorIPLib/drivers/scugic XilinxProcessorIPLib/drivers/uartps XilinxProcessorIPLib/drivers/gpio XilinxProcessorIPLib/drivers/scutimer
 RUN useradd -m lab && mkdir /cache && chown lab /cache
 COPY app /app
-ENV RENODE=/opt/renode EMBEDDEDSW=/opt/embeddedsw ZYBOLAB_CACHE=/cache PYTHONDONTWRITEBYTECODE=1
+ENV RENODE=/opt/renode EMBEDDEDSW=/opt/embeddedsw SIDILAB_CACHE=/cache PYTHONDONTWRITEBYTECODE=1
 USER lab
 WORKDIR /app
 RUN python3 -c "import motor; motor.bsp()"
@@ -28,8 +28,8 @@ ENTRYPOINT ["python3", "servidor.py", "--escucha", "0.0.0.0"]
 # Imagen para repartir: la misma, sin las soluciones del profesor.
 FROM profesor AS alumno
 # Enlaza el paquete de ghcr.io con su repositorio de GitHub
-LABEL org.opencontainers.image.source="https://github.com/rubennc91/zybolab" \
-      org.opencontainers.image.description="ZyboLab: laboratorio virtual de la Zybo Z7-10" \
+LABEL org.opencontainers.image.source="https://github.com/rubennc91/sidilab" \
+      org.opencontainers.image.description="SiDiLab URJC: laboratorio virtual de diseño digital con FPGA" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 USER root
 RUN rm -rf /app/soluciones

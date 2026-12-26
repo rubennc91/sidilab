@@ -1,4 +1,4 @@
-"""Copia al repositorio público (github.com/rubennc91/zybolab) solo lo que se puede repartir.
+"""Copia al repositorio público (github.com/rubennc91/sidilab) solo lo que se puede repartir.
 
   python instalador/publica_repo.py C:/Users/rubni/zybolab-publico
 

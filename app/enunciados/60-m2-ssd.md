@@ -25,7 +25,7 @@ El proyecto de partida tiene el bloque `axi_ssd_0`, creado con el asistente «Nu
 
 En el VHDL de la plantilla (`axi_ssd_v1_0_S00_AXI.vhd`) los registros se llaman `slv_reg0`… y la lógica propia va entre «Add user logic here» y «User logic ends». El reloj es `S_AXI_ACLK` (50 MHz).
 
-Desde C, con el driver que genera ZyboLab (`axi_ssd.h`):
+Desde C, con el driver que genera SiDiLab (`axi_ssd.h`):
 
 ```c
 #define SSD XPAR_AXI_SSD_0_S00_AXI_BASEADDR
@@ -55,7 +55,7 @@ Haz que REG1 bit 0 apague los segmentos. En C, cuenta de 00 a 42 en decimal (esc
 **Qué tiene que verse:** el SSD acaba en «42».
 
 :::nota Nombres de señales
-Evita nombres que sean palabras reservadas de VHDL (`signal out`, `signal in`…). ZyboLab ya traduce bien nombres como `ref` o `logic`, que lo son de SystemVerilog.
+Evita nombres que sean palabras reservadas de VHDL (`signal out`, `signal in`…). SiDiLab ya traduce bien nombres como `ref` o `logic`, que lo son de SystemVerilog.
 :::
 
 :::test Cuestionario

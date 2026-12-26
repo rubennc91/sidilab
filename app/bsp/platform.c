@@ -5,7 +5,7 @@
 
 void init_platform()
 {
-    /* La UART ya la deja configurada ZyboLab (en la placa lo hace ps7_init). */
+    /* La UART ya la deja configurada SiDiLab (en la placa lo hace ps7_init). */
     Xil_ICacheEnable();
     Xil_DCacheEnable();
 }

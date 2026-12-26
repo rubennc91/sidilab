@@ -1,5 +1,5 @@
 """Pruebas del motor completo. Uso: RENODE=... EMBEDDEDSW=... python3 prueba_motor.py"""
-import copy, os, time
+import base64, copy, os, time, zlib
 import motor
 cat = motor.catalogo(True)
 CON = [["ps7.M_AXI", "axi_ad1.S_AXI"], ["ps7.M_AXI", "axi_da2.S_AXI"], ["axi_ad1.IRQ", "ps7.IRQ_F2P"], ["axi_ad1.PMOD", "pines.AD1"], ["axi_da2.PMOD", "pines.DA2"]]
@@ -203,7 +203,7 @@ if __name__ == "__main__":
     print("    ejemplo del teclado: 8LD", v)
     ej = cat["ejemplos"]["cls"]["proyecto"]; pc = dict(bloques=ej["bloques"], propios={"cls": {}}, fuentes=ej["fuentes"], conexiones=ej["conexiones"], banco=ej["banco"], instrumentos=ej["ins"], ps7={"fclk": 50})
     r = corre("ejemplo del CLS", pc); cl = r["trazas"]["cls"]
-    assert r["ok"] and r["solo_pl"] and cl and cl[-1][2:] == ["Hola, ZyboLab   ", "SW = 0101       "] and cl[-1][1] & 3 == 3, (cl[-1:], r["mensajes"])
+    assert r["ok"] and r["solo_pl"] and cl and cl[-1][2:] == ["Hola, SiDiLab   ", "SW = 0101       "] and cl[-1][1] & 3 == 3, (cl[-1:], r["mensajes"])
     assert r["protocolo"]["CLS"]["tramas"] == 31 and not any("CLS" in m["texto"] for m in r["mensajes"]), (r["protocolo"], r["mensajes"])
     rapido = {**pc, "fuentes": {**pc["fuentes"], "cls": {**pc["fuentes"]["cls"], "cls_spi.vhd": pc["fuentes"]["cls"]["cls_spi.vhd"].replace("MEDIO : natural := 50", "MEDIO : natural := 10")}}}
     r = corre("CLS con SCK demasiado rápido", rapido); assert any("625 kHz" in m["texto"] for m in r["mensajes"]), r["mensajes"]
@@ -250,6 +250,20 @@ if __name__ == "__main__":
         assert r["trazas"]["seg7"][-1][1] == CIFRA[4], r["trazas"]["seg7"][-1]
         r = corre(f"{q['nombre']}: terminal a 230400 baudios", {**pn, "instrumentos": dict(pn["instrumentos"], baudios=230400)})
         assert r["uart"] != "Hola" and any("error de trama" in m["texto"] for m in r["mensajes"]), (r["uart"], r["mensajes"])
+        # fase N2: barras de color en la VGA y la tecla A (código 1C del set 2) en el display
+        pv = dict(placa=ident, bloques=["pines", "vga"], propios={"vga": {}}, conexiones=[], instrumentos=dict(ms=36), teclado=[[2, "1c"], [3, "f01c"]],
+                  fuentes={"vga": {"nexys_vga.vhd": (EN / "nexys_vga.vhd").read_text(encoding="utf-8")}, "pines": {q["xdc"]: (EN / f"{ident}_vga.xdc").read_text(encoding="utf-8")}})
+        r = corre(f"{q['nombre']}: VGA y teclado PS/2", pv); T = r["trazas"]
+        assert r["ok"] and r["protocolo"]["VGA"]["lineas"] == 525 and r["protocolo"]["VGA"]["fotogramas"] >= 1 and len(T["vga"]) == 1, (r["mensajes"], r["protocolo"].get("VGA"))
+        assert T["seg7"][-1][1:3] == [CIFRA[0xC], CIFRA[1]], T["seg7"][-1]
+        assert not any(m["nivel"] == "aviso" for m in r["mensajes"]), r["mensajes"]
+        im = base64.b64decode(T["vga"][0][1].split(",", 1)[1]); i, dat = 8, b""
+        while i < len(im):
+            n = int.from_bytes(im[i:i + 4], "big"); dat += im[i + 8:i + 8 + n] if im[i + 4:i + 8] == b"IDAT" else b""; i += 12 + n
+        raw = zlib.decompress(dat); px = lambda x, y: tuple(raw[y * 1921 + 1 + x * 3:y * 1921 + 4 + x * 3])
+        assert [px(40 + 80 * k, 240) for k in range(8)] == [(255, 255, 255), (255, 255, 0), (0, 255, 255), (0, 255, 0), (255, 0, 255), (255, 0, 0), (0, 0, 255), (0, 0, 0)]
+        r = corre(f"{q['nombre']}: VGA con 10 ms (sin imagen completa)", {**pv, "instrumentos": dict(ms=10), "teclado": []})
+        assert r["ok"] and not r["trazas"]["vga"] and any("ninguna imagen completa" in m["texto"] for m in r["mensajes"]), r["mensajes"]
         r = corre(f"{q['nombre']}: con el procesador", {**pn, "bloques": ["ps7", "pines", "demo"]})
         assert not r["ok"] and any("no tiene procesador" in m["texto"] for m in r["mensajes"]), r["mensajes"]
     import sesion
@@ -332,7 +346,7 @@ if __name__ == "__main__":
     r = corre("guía H12, A0", h12); a0 = bus(r, "ld", 8); ok(r, abs(a0 - 77) <= 1 and not any("AD1" in m["texto"] for m in r["mensajes"]), a0, r["mensajes"])
     r = corre("guía H12, A1", con(h12, sw=1)); a1 = bus(r, "ld", 8); ok(r, abs(a1 - 155) <= 1, a1)
     print(f"    guía H10 (DA2): {da[1]:.3f} V con SW = 8; guía H11: sierra y triángulo; guía H12 (AD1): {a0} y {a1} con 1 y 2 V")
-    r = corre("guía H13", guia("32-h13-cls")); cl = r["trazas"]["cls"]; ok(r, cl and cl[-1][2:] == ["Hola, ZyboLab   ", "SW = 0101       "] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
+    r = corre("guía H13", guia("32-h13-cls")); cl = r["trazas"]["cls"]; ok(r, cl and cl[-1][2:] == ["Hola, SiDiLab   ", "SW = 0101       "] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
     def filas(r):
         ol = r["trazas"]["oled"]; return ol, [bin(int(ol[-1][2][y * 32:(y + 1) * 32], 16))[2:].zfill(128) for y in range(32)]
     r = corre("guía H14", guia("33-h14-oled1")); ol, fi = filas(r)
@@ -347,7 +361,7 @@ if __name__ == "__main__":
             if (d >> k & 1) != ant: ant = d >> k & 1; out.append((t, ant))
         return out
     s1 = guia("40-s1-uart"); s1["uart_rx"] = dict(texto="ab", ms=1)
-    r = corre("guía S1", s1); ok(r, "Hola, ZyboLab" in r["uart"] and "Tecla 1: A (97)" in r["uart"] and "Tecla 2: B (98)" in r["uart"], r["uart"])
+    r = corre("guía S1", s1); ok(r, "Hola, SiDiLab" in r["uart"] and "Tecla 1: A (97)" in r["uart"] and "Tecla 2: B (98)" in r["uart"], r["uart"])
     r = corre("guía S2", guia("41-s2-gpio")); ok(r, bus(r, "gpio_o", 8) == 0x25, hex(bus(r, "gpio_o", 8)))
     r = corre("guía S3", guia("42-s3-temporizador")); c0 = [t for t, v in cambios(r, "gpio_o1") if v]
     ok(r, len(c0) >= 2 and abs((c0[1] - c0[0]) / 50 - 4000) < 20 and "vuelta: 3999 us" in r["uart"], c0, r["uart"])
@@ -366,7 +380,7 @@ if __name__ == "__main__":
     r = corre("guía S9", s9); ok(r, bus(r, "gpio_o", 7) == 0b1010 and "SW = 5" in r["uart"] and "Orden desconocida: x" in r["uart"] and len(cambios(r, "gpio_o7")) > 2, r["uart"])
     print("    guía S7 (KYPD): 5 y C una vez; guía S8 (ENC): 5; guía S9 (menú): LEDs 1 y 3, SW = 5")
     r = corre("guía S10", guia("49-s10-cls")); cl = r["trazas"]["cls"]
-    ok(r, cl and cl[-1][2:] == ["Hola, ZyboLab   ", "SW = 0101       "] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
+    ok(r, cl and cl[-1][2:] == ["Hola, SiDiLab   ", "SW = 0101       "] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
     r = corre("guía S11", guia("50-s11-hb5")); en = cambios(r, "gpio_o1"); alto = sum(b[0] - a[0] for a, b in zip(en, en[1:]) if a[1]); total = en[-1][0] - en[1][0]
     ok(r, 0.5 < alto / total < 0.62 and r["trazas"]["motor"][-1][1] > 20 and not any("DIR" in m["texto"] for m in r["mensajes"]), alto / total, r["trazas"]["motor"][-1])
     print(f"    guía S10 (CLS por software): saludo y SW; guía S11 (PWM por software): ciclo de trabajo {alto / total:.2f}, {r['trazas']['motor'][-1][1]:.0f} rpm a los 10 ms")
@@ -376,7 +390,7 @@ if __name__ == "__main__":
     r = corre("guía M3", guia("61-m3-enc")); ok(r, r["uart"].count("cuenta = ") == 5 and "cuenta = 5" in r["uart"], r["uart"])
     r = corre("guía M3, antihorario", con(guia("61-m3-enc"), enc=dict(giro=[1, 9, -2], btn=None, sw=0))); ok(r, "cuenta = -2" in r["uart"], r["uart"])
     r = corre("guía M7", guia("62-m7-cls")); cl = r["trazas"]["cls"]
-    ok(r, "Enviado" in r["uart"] and cl and cl[-1][2:] == ["Hola, ZyboLab   ", "FIFO de 16 bytes"] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
+    ok(r, "Enviado" in r["uart"] and cl and cl[-1][2:] == ["Hola, SiDiLab   ", "FIFO de 16 bytes"] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
     r = corre("guía M9", guia("64-m9-oled")); ol, fi = filas(r)
     ok(r, "Imagen enviada" in r["uart"] and ol[-1][1] & 1 and fi[0] == fi[31] == "1" * 128 and all(f[0] == f[-1] == "1" for f in fi) and not any("OLED" in m["texto"] for m in r["mensajes"]), fi[:2], r["mensajes"])
     print("    guía M3 (ENC con interrupción): 5 avisos y -2; guía M7 (CLS con FIFO): dos líneas; guía M9 (OLED): marco")

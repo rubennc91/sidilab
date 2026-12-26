@@ -77,7 +77,7 @@ Manda a OB el complemento: `not sw`. Comprueba que OA + OB ≈ 3,1 V para cualqu
 ## Para ir más allá
 
 - Cambia la tensión con el ENC (H5) en pasos de 1/4096.
-- Pon `MEDIO` = 1 (62,5 MHz) y mira qué dice ZyboLab.
+- Pon `MEDIO` = 1 (62,5 MHz) y mira qué dice SiDiLab.
 
 ## Referencias
 

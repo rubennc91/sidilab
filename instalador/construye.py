@@ -2,9 +2,9 @@
 
   python instalador/construye.py
 
-1. Descarga ghcr.io/rubennc91/zybolab:latest (la publicada, sin soluciones) y la exporta como sistema de ficheros.
-2. Le añade /etc/wsl.conf y /etc/zybolab/version.json (capas instaladas, para las actualizaciones).
-3. Compila zybolab.iss con Inno Setup: %LOCALAPPDATA%\\ZyboLab-construccion\\ZyboLab-instalador.exe.
+1. Descarga ghcr.io/rubennc91/sidilab:latest (la publicada, sin soluciones) y la exporta como sistema de ficheros.
+2. Le añade /etc/wsl.conf y /etc/sidilab/version.json (capas instaladas, para las actualizaciones).
+3. Compila sidilab.iss con Inno Setup: %LOCALAPPDATA%\\SiDiLab-construccion\\SiDiLab-instalador.exe.
 
 Publica antes la imagen (LEEME.md): el instalador lleva lo que haya en el registro, no lo de app/.
 """
@@ -16,7 +16,7 @@ sys.path.insert(0, str(AQUI.parent / "app" / "windows"))
 import actualiza  # noqa: E402
 
 # Fuera de OneDrive: el .tar ocupa 1 GB.
-SAL = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ZyboLab-construccion"
+SAL = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SiDiLab-construccion"
 IMAGEN = "ghcr.io/" + actualiza.REPO
 
 
@@ -43,7 +43,7 @@ def main():
     ref = f"{IMAGEN}@{r['digest']}"
     subprocess.run(["docker", "pull", "--platform", "linux/amd64", ref], check=True)
     cid = subprocess.run(["docker", "create", "--platform", "linux/amd64", ref], check=True, capture_output=True, text=True).stdout.strip()
-    tar = SAL / "zybolab.tar"
+    tar = SAL / "sidilab.tar"
     try:
         subprocess.run(["docker", "export", "-o", str(tar), cid], check=True)
     finally:
@@ -53,14 +53,14 @@ def main():
             sys.exit("La imagen lleva app/soluciones: no se reparte.")
         anade(tf, "etc/wsl.conf", (AQUI / "wsl.conf").read_bytes())
         v = {"imagen": IMAGEN, "digest": r["digest"], "capas": r["capas"], "base": base, "fecha": r.get("fecha", "")}
-        anade(tf, "etc/zybolab/version.json", json.dumps(v, indent=1).encode())
+        anade(tf, "etc/sidilab/version.json", json.dumps(v, indent=1).encode())
     hoy = datetime.date.today()
     print(f"{tar.name}: {tar.stat().st_size / 1e9:.2f} GB")
     c = iscc()
     if not c:
-        sys.exit("Falta Inno Setup 6 (https://jrsoftware.org/isinfo.php) para compilar zybolab.iss.")
-    subprocess.run([c, "/Q", f"/O{SAL}", f"/DVersion={hoy.year}.{hoy.month}.{hoy.day}", f"/DTar={tar}", str(AQUI / "zybolab.iss")], check=True)
-    exe = SAL / "ZyboLab-instalador.exe"
+        sys.exit("Falta Inno Setup 6 (https://jrsoftware.org/isinfo.php) para compilar sidilab.iss.")
+    subprocess.run([c, "/Q", f"/O{SAL}", f"/DVersion={hoy.year}.{hoy.month}.{hoy.day}", f"/DTar={tar}", str(AQUI / "sidilab.iss")], check=True)
+    exe = SAL / "SiDiLab-instalador.exe"
     print(f"{exe}: {exe.stat().st_size / 1e6:.0f} MB")
 
 

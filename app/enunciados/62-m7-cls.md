@@ -44,7 +44,7 @@ Haz que escribir REG0 lance el envío de ese byte y que REG1 bit 1 indique «lib
 
 Añade la FIFO. En C, espera solo si está llena (REG1 bit 0).
 
-**Qué tiene que verse:** «Hola, ZyboLab» y «FIFO de 16 bytes» en el CLS, y «Enviado» en el terminal. Mide en el analizador lógico cuánto tarda el procesador en escribir los primeros 16 bytes.
+**Qué tiene que verse:** «Hola, SiDiLab» y «FIFO de 16 bytes» en el CLS, y «Enviado» en el terminal. Mide en el analizador lógico cuánto tarda el procesador en escribir los primeros 16 bytes.
 
 :::test Cuestionario
 ? Con la FIFO de 16 bytes y 36 us por byte, ¿cuánto tarda en vaciarse una FIFO llena, en us?

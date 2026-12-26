@@ -1,45 +1,45 @@
-# ZyboLab
+# SiDiLab URJC
 
-Laboratorio virtual de la placa **Zybo Z7-10** (Zynq-7000): diseña en VHDL la parte de la FPGA (PL), programa en C el procesador ARM (PS) y pruébalo todo en un banco de laboratorio simulado, con Pmods, osciloscopio, generador de señales, multímetro, analizador lógico y terminal serie.
+Laboratorio virtual de diseño digital con FPGA. Con la **Zybo Z7-10** (Zynq-7000) diseñas en VHDL la parte de la FPGA (PL) y programas en C el procesador ARM (PS); con la **Nexys 4** y la **Nexys 4 DDR** (Artix-7), diseños solo de FPGA con LEDs, interruptores, display de 7 segmentos, UART, monitor VGA y teclado PS/2. Todo se prueba en un banco de laboratorio simulado, con Pmods, osciloscopio, generador de señales, multímetro, analizador lógico y terminal serie.
 
 Incluye tres itinerarios de guías: solo hardware, solo software y diseño mixto hardware/software.
 
 ## Instalar en Windows
 
-1. Descarga `ZyboLab-instalador.exe` de la [última versión](https://github.com/rubennc91/zybolab/releases/latest).
+1. Descarga `SiDiLab-instalador.exe` de la [última versión](https://github.com/rubennc91/sidilab/releases/latest).
 2. Ábrelo. Windows puede avisar con «Windows protegió su PC», porque el instalador no está firmado: pulsa **Más información** y después **Ejecutar de todas formas**.
 3. Sigue los pasos. Si el equipo no tiene activado el Subsistema de Windows para Linux (WSL), el instalador lo activa: pedirá permiso de administrador y tendrás que reiniciar y volver a abrir el instalador.
-4. Abre **ZyboLab** desde el menú Inicio o el escritorio. Se abre una ventana negra y, en unos segundos, el navegador en `http://localhost:8000`. Deja la ventana abierta mientras lo uses; para salir, ciérrala.
+4. Abre **SiDiLab** desde el menú Inicio o el escritorio. Se abre una ventana negra y, en unos segundos, el navegador en `http://localhost:8000`. Deja la ventana abierta mientras lo uses; para salir, ciérrala.
 
 **Requisitos:** Windows 10 (22H2) u 11 de 64 bits con procesador Intel o AMD, la virtualización activada en la BIOS (casi todos los portátiles la traen activada), unos 3 GB libres en disco y 8 GB de RAM recomendados.
 
 **Tus proyectos** se guardan en el navegador. Usa también «Guardar proyecto» para tener una copia en un fichero.
 
-**Actualizaciones:** al abrir ZyboLab se comprueba si hay una versión nueva. Si la hay, aparece un aviso con el botón «Actualizar ahora»: tarda unos segundos y no se pierde nada. Si la versión nueva cambia también las herramientas, el aviso enlaza al instalador nuevo.
+**Actualizaciones:** al abrir SiDiLab se comprueba si hay una versión nueva. Si la hay, aparece un aviso con el botón «Actualizar ahora»: tarda unos segundos y no se pierde nada. Si la versión nueva cambia también las herramientas, el aviso enlaza al instalador nuevo.
 
-**Desinstalar:** Configuración → Aplicaciones → ZyboLab → Desinstalar. Se borra todo menos los proyectos guardados en el navegador o en ficheros.
+**Desinstalar:** Configuración → Aplicaciones → SiDiLab → Desinstalar. Se borra todo menos los proyectos guardados en el navegador o en ficheros.
 
 ## macOS y Linux
 
-Con [Docker Desktop](https://www.docker.com/products/docker-desktop/) instalado, descarga `reparto/ZyboLab.command` y ábrelo (en Linux: `bash ZyboLab.command`). Descarga la imagen `ghcr.io/rubennc91/zybolab` y abre el navegador. En los Mac con procesador Apple funciona emulado y va más lento.
+Con [Docker Desktop](https://www.docker.com/products/docker-desktop/) instalado, descarga `reparto/SiDiLab.command` y ábrelo (en Linux: `bash SiDiLab.command`). Descarga la imagen `ghcr.io/rubennc91/sidilab` y abre el navegador. En los Mac con procesador Apple funciona emulado y va más lento.
 
-En Windows también se puede usar así, con `reparto/ZyboLab.bat`, en lugar del instalador.
+En Windows también se puede usar así, con `reparto/SiDiLab.bat`, en lugar del instalador.
 
 ## Privacidad
 
-ZyboLab funciona en tu equipo: tu código y tus proyectos no salen de él. Solo se conecta a Internet para buscar actualizaciones en `ghcr.io` (GitHub) al arrancar y al actualizar; GitHub ve la dirección IP de esas peticiones, como en cualquier descarga.
+SiDiLab funciona en tu equipo: tu código y tus proyectos no salen de él. Solo se conecta a Internet para buscar actualizaciones en `ghcr.io` (GitHub) al arrancar y al actualizar; GitHub ve la dirección IP de esas peticiones, como en cualquier descarga.
 
 ## Cómo está hecho
 
 - `app/`: la aplicación. `motor.py` genera y simula los diseños (GHDL y Verilator para la PL, GCC ARM y Renode para la PS), `servidor.py` sirve la interfaz web (`app/web/`) solo a la propia máquina.
-- `Dockerfile`: la imagen de los alumnos (`ghcr.io/rubennc91/zybolab`).
-- `instalador/`: el instalador de Windows. `construye.py` exporta la imagen publicada como distribución WSL y la empaqueta con [Inno Setup](https://jrsoftware.org/isinfo.php) (`zybolab.iss`); `ZyboLab.cmd` es el lanzador y `app/windows/actualiza.py`, el actualizador.
+- `Dockerfile`: la imagen de los alumnos (`ghcr.io/rubennc91/sidilab`).
+- `instalador/`: el instalador de Windows. `construye.py` exporta la imagen publicada como distribución WSL y la empaqueta con [Inno Setup](https://jrsoftware.org/isinfo.php) (`sidilab.iss`); `SiDiLab.cmd` es el lanzador y `app/windows/actualiza.py`, el actualizador.
 
 ## Licencia
 
 © 2026 Rubén Nieto, Universidad Rey Juan Carlos.
 
-- El código de ZyboLab se distribuye con la licencia [GNU AGPL-3.0](LICENSE): puedes usarlo, estudiarlo, modificarlo y redistribuirlo, pero si repartes una versión modificada, o la ofreces como servicio web, debes publicar su código con esta misma licencia.
+- El código de SiDiLab se distribuye con la licencia [GNU AGPL-3.0](LICENSE): puedes usarlo, estudiarlo, modificarlo y redistribuirlo, pero si repartes una versión modificada, o la ofreces como servicio web, debes publicar su código con esta misma licencia.
 - Los enunciados y guías de `app/enunciados/` usan [CC BY-SA 4.0](app/enunciados/LICENSE): puedes reutilizarlos y adaptarlos citando la fuente y compartiendo tus cambios con la misma licencia.
 
 ## Componentes de terceros

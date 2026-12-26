@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Lo llama ZyboLab.bat. Copia el programa a la carpeta de Linux (sin espacios ni OneDrive), instala lo que falte y lo arranca.
+# Lo llama SiDiLab.bat. Copia el programa a la carpeta de Linux (sin espacios ni OneDrive), instala lo que falte y lo arranca.
 set -euo pipefail
 AQUI="$(cd "$(dirname "$0")" && pwd)"
-D="$HOME/zybolab"
+D="$HOME/zybolab"   # carpeta de trabajo en Linux (nombre antiguo, con las herramientas ya instaladas)
 mkdir -p "$D"
 rm -rf "$D/app"
 cp -r "$AQUI/app" "$AQUI/instalar.sh" "$AQUI/arrancar.sh" "$D/"
@@ -15,5 +15,5 @@ bash ./instalar.sh
       break
     fi; sleep 1
   done ) &
-echo "Para cerrar ZyboLab pulsa Ctrl+C o cierra esta ventana."
+echo "Para cerrar SiDiLab pulsa Ctrl+C o cierra esta ventana."
 bash ./arrancar.sh "$@"

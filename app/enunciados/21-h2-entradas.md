@@ -51,7 +51,7 @@ end if;
 
 ### Rebotes
 
-Al cerrarse, los contactos de un pulsador chocan y se separan varias veces durante unos milisegundos. La FPGA ve varias pulsaciones. En ZyboLab, marca **«Rebotes de los botones de la placa»** bajo la mesa: durante 0,4 ms al pulsar y al soltar, el contacto cambia al azar cada 20 µs.
+Al cerrarse, los contactos de un pulsador chocan y se separan varias veces durante unos milisegundos. La FPGA ve varias pulsaciones. En SiDiLab, marca **«Rebotes de los botones de la placa»** bajo la mesa: durante 0,4 ms al pulsar y al soltar, el contacto cambia al azar cada 20 µs.
 
 El remedio (**antirrebote**) es aceptar un valor nuevo solo cuando lleva un tiempo estable: un contador que se reinicia cada vez que la entrada coincide con el valor aceptado y que, si llega a un límite, acepta el valor nuevo.
 

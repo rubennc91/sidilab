@@ -1,4 +1,4 @@
-"""Genera zybolab.ico (chip con una Z) sin dependencias. Uso: python icono.py"""
+"""Genera sidilab.ico (chip con una S) sin dependencias. Uso: python icono.py"""
 import struct, zlib
 
 def dentro(x, y, pol):
@@ -16,13 +16,13 @@ def redondo(x, y, x0, y0, x1, y1, r):
     return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
 
 FONDO, CHIP, PATA, LETRA = (11, 79, 92), (24, 32, 36), (200, 205, 210), (255, 255, 255)
-Z = [(0.36, 0.33), (0.64, 0.33), (0.64, 0.40), (0.46, 0.60), (0.64, 0.60), (0.64, 0.67), (0.36, 0.67), (0.36, 0.60), (0.54, 0.40), (0.36, 0.40)]
+S = [(0.36, 0.33), (0.64, 0.33), (0.64, 0.40), (0.43, 0.40), (0.43, 0.465), (0.64, 0.465), (0.64, 0.67), (0.36, 0.67), (0.36, 0.60), (0.57, 0.60), (0.57, 0.535), (0.36, 0.535)]
 
 def color(u, v):
     if not redondo(u, v, 0, 0, 1, 1, 0.18):
         return None
     if redondo(u, v, 0.24, 0.24, 0.76, 0.76, 0.05):
-        return LETRA if dentro(u, v, Z) else CHIP
+        return LETRA if dentro(u, v, S) else CHIP
     for k in range(4):
         p = 0.31 + k * 0.127
         for a, b in ((u, v), (v, u)):
@@ -53,6 +53,6 @@ cab = struct.pack("<HHH", 0, 1, len(tams))
 pos = 6 + 16 * len(tams)
 for n, d in zip(tams, imgs):
     cab += struct.pack("<BBBBHHII", n % 256, n % 256, 0, 0, 1, 32, len(d), pos); pos += len(d)
-open("zybolab.ico", "wb").write(cab + b"".join(imgs))
-open("zybolab.png", "wb").write(imgs[-1])
-print("zybolab.ico")
+open("sidilab.ico", "wb").write(cab + b"".join(imgs))
+open("sidilab.png", "wb").write(imgs[-1])
+print("sidilab.ico")

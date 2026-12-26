@@ -22,7 +22,7 @@ Contar es la operación más frecuente de un circuito digital: los relojes, los 
 
 ## Material
 
-| En ZyboLab | En el laboratorio |
+| En SiDiLab | En el laboratorio |
 |---|---|
 | Placa Zybo Z7-10: BTN0…BTN3, SW0…SW3, LD0…LD3 y el LED RGB LD6 | La misma placa |
 | Analizador lógico (trazas de la simulación) | Simulador de Vivado |
@@ -56,7 +56,7 @@ Todos los contadores usan el **mismo reloj**. El de unidades se habilita con el 
 
 ### Divisor de tiempo con genérico
 
-Para contar segundos a 50 MHz hacen falta 50 000 000 ciclos, pero en ZyboLab se simulan milisegundos. Declara el límite como genérico (por ejemplo `CICLOS_SEG`) y usa un valor pequeño en simulación, como 50 000 (1 ms). En la placa real bastaría con cambiar el genérico.
+Para contar segundos a 50 MHz hacen falta 50 000 000 ciclos, pero en SiDiLab se simulan milisegundos. Declara el límite como genérico (por ejemplo `CICLOS_SEG`) y usa un valor pequeño en simulación, como 50 000 (1 ms). En la placa real bastaría con cambiar el genérico.
 
 ## Desarrollo por hitos
 
@@ -112,7 +112,7 @@ Lleva el valor del contador a `entrada` para leerlo en 0x4, y usa `salida` (0x0)
 
 ## Entrega
 
-Un ZIP con el proyecto de cada hito (`practica.zybolab.json`), capturas de las trazas que muestren al menos diez casos distintos y un texto con los cambios que hayas hecho en entradas o salidas. Incluye la declaración del uso de herramientas de IA.
+Un ZIP con el proyecto de cada hito (`practica.sidilab.json`), capturas de las trazas que muestren al menos diez casos distintos y un texto con los cambios que hayas hecho en entradas o salidas. Incluye la declaración del uso de herramientas de IA.
 
 ## Lista de comprobación
 

@@ -319,6 +319,8 @@ class Sesion:
             self.n += 1; f = self.d / f"marca{self.n}"
             if p["rx"]["texto"]:
                 self._manda(f"rx 0 {p['rx']['texto'].encode('latin-1').hex()}")
+            for ms_, h in p.get("teclado", []):       # teclas del teclado PS/2, con su instante dentro del tramo
+                self._manda(f"ps2 {round(ms_ * self.p['fclk'] / 1000)} {h}")
             self._manda(f"run {max(1, round(ms * self.p['fclk'] / 1000))} {f}"); return f
         fin, o, t = ms / 1000, [], 0.0
         for x in p["rx"]["texto"]:          # el texto del terminal entra al principio del tramo, a 115200 baudios
@@ -472,6 +474,9 @@ class Sesion:
             self.pend[k] = [l for l in ll if l.split(",")[0].isdigit() and int(l.split(",")[0]) >= c1]
             self.prev_pl = getattr(self, "prev_pl", {})
             res["trazas"][k], self.prev_pl[k] = M.serie_trazas(ll, c0, c1, self.prev_pl.get(k), n)
+        lv = self.pend.pop("v", []) + self._nuevas("vga.csv")      # fotogramas del monitor VGA (Nexys)
+        self.pend["v"] = [l for l in lv if l.count(",") == 1 and l.split(",")[1].isdigit() and int(l.split(",")[1]) >= c1]
+        res["trazas"]["vga"] = M.vga_trazas(self.d, lv, c0, c1)
         for _, k, v in extra["ila"]["cambios"]:
             ini[k] = v
         self.prev_i = ini
@@ -542,7 +547,7 @@ def inicia(proyecto):
     with _cerrojo:
         cierra()
         M.CACHE.mkdir(parents=True, exist_ok=True)
-        d = Path(tempfile.mkdtemp(prefix="zybolab_s_"))
+        d = Path(tempfile.mkdtemp(prefix="sidilab_s_"))
         s = None
         try:
             M.diseno(p, res)

@@ -73,7 +73,7 @@ static bool rebota(double ms,double t0,double t1){ bool on=ms>=t0&&ms<t1; if(!C.
       double u=((n*2654435761u)>>12&1023)/1024.0; bool nuevo=!k; return u<(ms-e)/R?nuevo:!nuevo; } }
   return on; }
 // Periféricos de la placa (Nexys 4): LEDs, display de 8 dígitos y UART por USB en pines de la PL. Índices de LEE() (generado.h).
-static struct { int baud=115200, nbt=0; double bt[8][2]={}; int nled=0, led[32]={}, seg[16], utx=-1; } P;
+static struct { int baud=115200, nbt=0; double bt[8][2]={}; int nled=0, led[32]={}, seg[16], utx=-1, vga[14]; } P;
 // Botones de la placa: los 4 primeros en vivo son los bits 0-3 de C.viv (como en la Zybo); el resto, los bits 25-28
 static bool boton(int i,double ms){ bool v=i<4?(C.viv>>i&1):(C.viv>>(21+i)&1); return rebota(ms,P.bt[i][0],P.bt[i][1])||v; }
 // UART RX: lo que escribe el terminal, a P.baud baudios (8N1, LSB primero), en reposo a 1
@@ -87,8 +87,40 @@ struct Utx { double bitc=1; int est=0,k=0,bits=0; uint64_t c0=0; bool ant=1; lon
     if(!est){ if(ant&&!v){ est=1; c0=c; k=0; bits=0; } }
     else if(c>=c0+(uint64_t)((k+0.5)*bitc)){ if(k==0){ if(v) est=0; } else if(k<=8) bits|=v<<(k-1); else { est=0; if(v){ bytes++; r=bits; } else errores++; } k++; }
     ant=v; return r; } } utx;
-static FILE *fled=nullptr,*f7=nullptr,*fu=nullptr; static bool hay_leds,hay_seg,hay_utx; static unsigned led_pr=~0u;
-static void uart_informe(FILE* f){ if(hay_utx) fprintf(f,"UARTX,%ld,%ld,%d\n",utx.bytes,utx.errores,P.baud); }
+// Teclado PS/2 (el USB de la Nexys llega a la FPGA como PS/2): el teclado da el reloj (12,5 kHz) y los datos;
+// cada byte son 11 bits (0, 8 de datos con el de menos peso primero, paridad impar, 1). El dato cambia con el reloj
+// a 1 y la FPGA lo lee en el flanco de bajada, a mitad de cada bit. En reposo, las dos líneas a 1.
+struct Ps2 { uint64_t ini[512]; uint8_t b[512]; int n=0,cur=0; double bitc=1;
+  void pon(uint64_t c,const uint8_t* x,int k){ if(cur>=n){ n=cur=0; } uint64_t t0=c; if(n){ uint64_t f=ini[n-1]+(uint64_t)(13*bitc); if(f>t0) t0=f; }
+    for(int j=0;j<k&&n<512;j++){ ini[n]=t0+(uint64_t)(j*13*bitc); b[n++]=x[j]; } }
+  int bit(uint64_t c,double& fr){ while(cur<n&&c>=ini[cur]+(uint64_t)(11*bitc)) cur++; if(cur>=n||c<ini[cur]) return -1; double q=(c-ini[cur])/bitc; int k=(int)q; fr=q-k;
+    int par=1; for(int i=0;i<8;i++) par^=(b[cur]>>i)&1; return k==0?0:k<=8?(b[cur]>>(k-1))&1:k==9?par:1; }
+  int reloj(uint64_t c){ double fr; int v=bit(c,fr); return v<0||fr<0.5; }
+  int dato(uint64_t c){ double fr; int v=bit(c,fr); return v<0?1:v; } } ps2;
+// Monitor VGA: reconstruye la imagen con HSYNC, VSYNC y RGB de 12 bits, con los tiempos de 640 x 480 a 60 Hz (pórticos
+// traseros de 48 píxeles y 33 líneas). El píxel dura lo que mida la línea / 800, y se lee en su centro. La polaridad de
+// cada sincronismo se deduce (el pulso es el nivel más corto). Cada fotograma va a vga_<n>.bin (640 x 480, 2 bytes por
+// píxel, 0x0RGB) y una línea «n,ciclo» a vga.csv. Las medidas, a protocolo.txt.
+struct Vga { uint16_t fb[480][640]; uint64_t hcam=0,hfin=0,hlo=0,hhi=0,hini=0,hper=0,hpul=0; long linea=-1000000,lineas=0,vlo=0,vhi=0,vper=0,vpul=0,vlin=0;
+  int lastx=-1,frames=0; bool hinv=false,vinv=false,prevh=1,prevv=1; double ppx=4;
+  void step(uint64_t c,bool h,bool v,uint16_t rgb,FILE* idx){
+    if(h!=prevh){ uint64_t d=c-hcam; hcam=c; if(prevh) hhi=d; else hlo=d; if(hlo&&hhi) hinv=hlo>hhi;
+      if(prevh==hinv){ hfin=c; hpul=d; linea++; lastx=-1; vlin++; }          // acaba el pulso de HSYNC: empieza el pórtico trasero
+      else { if(hini){ hper=c-hini; ppx=hper/800.0; } hini=c; }              // empieza el pulso: una línea entera desde el anterior
+      prevh=h; }
+    if(v!=prevv){ long d=vlin; vlin=0; if(prevv) vhi=d; else vlo=d; if(vlo&&vhi) vinv=vlo>vhi;
+      if(prevv==vinv){ linea=-33; vpul=d; }                                   // acaba el pulso de VSYNC: 33 líneas de pórtico
+      else { if(lineas>0) vuelca(c,idx); lineas=0; vper=vlo+vhi; }            // empieza el pulso: se guarda el fotograma
+      prevv=v; }
+    if(!hfin||linea<0||linea>=480) return;
+    double rel=(c-hfin)/ppx-48; int x=(int)rel; if(rel<0||x>=640||x==lastx||rel-x<0.5) return;
+    fb[linea][x]=rgb; lastx=x; if(x==639) lineas++; }
+  void vuelca(uint64_t c,FILE* idx){ if(frames>=40) return; char n[64]; snprintf(n,64,"vga_%d.bin",frames); extern FILE* abre(const char*,const char*);
+    if(FILE* f=abre(n,"wb")){ fwrite(fb,2,480*640,f); fclose(f); fprintf(idx,"%d,%lu\n",frames,(unsigned long)c); fflush(idx); frames++; memset(fb,0,sizeof fb); } } };
+static Vga* vga=nullptr;
+static FILE *fled=nullptr,*f7=nullptr,*fu=nullptr,*fv=nullptr; static bool hay_leds,hay_seg,hay_utx,hay_vga; static unsigned led_pr=~0u;
+static void uart_informe(FILE* f){ if(hay_utx) fprintf(f,"UARTX,%ld,%ld,%d\n",utx.bytes,utx.errores,P.baud);
+  if(hay_vga) fprintf(f,"VGA,%d,%lu,%lu,%ld,%ld,%d,%d\n",vga->frames,(unsigned long)vga->hper,(unsigned long)vga->hpul,vga->vper,vga->vpul,(int)vga->hinv,(int)vga->vinv); }
 // Display: segmentos y ánodos activos a 0. Cada dígito muestra el dibujo que ha durado más mientras su ánodo estaba a 0
 // (ventanas de 1 ms); se apaga si su ánodo no baja en 50 ms. seg7.csv se escribe como mucho cada 0,2 ms.
 static int s7_lat[8],s7_cur[8],s7_pr[8]={-1,-1,-1,-1,-1,-1,-1,-1}; static long s7_run[8],s7_best[8]; static uint64_t s7_ult[8],s7_ven[8],s7_esc=0; static bool s7_act[8];
@@ -101,7 +133,7 @@ static void seg7_escribe(bool forzar){ int e[8]; bool cam=false; for(int i=0;i<8
 static int entv[256]; static bool entradas(double s){ double ms=s*1e3; bool cambia=false;
   for(int i=0;i<C.nent;i++){ int o=C.ent[i][1],v=0; if(o>=1&&o<=4) v=(C.sw>>(o-1))&1; else if(o>=5&&o<=8) v=rebota(ms,C.btn[o-5][0],C.btn[o-5][1])||(C.viv>>(o-5)&1); else if(o==10) v=a0.sd; else if(o==11) v=a1.sd; else if(o>=20&&o<=23) v=(C.psw>>(o-20))&1; else if(o>=24&&o<=27) v=(ms>=C.pbtn[o-24][0]&&ms<C.pbtn[o-24][1])||(C.viv>>(o-20)&1); else if(o>=30&&o<=33) v=fila(33-o,ms);
     else if(o==34){ int f=fase(ms); v=f==0||f==3; } else if(o==35) v=fase(ms)<=1; else if(o==36) v=(ms>=C.ebtn[0]&&ms<C.ebtn[1])||(C.viv>>24&1); else if(o==37) v=C.esw; else if(o==40) v=0; else if(o==44) v=mo.sa(); else if(o==45) v=mo.sb();
-    else if(o>=100&&o<116) v=(C.sw>>(o-100))&1; else if(o>=120&&o<128) v=boton(o-120,ms); else if(o>=140&&o<148) v=!boton(o-140,ms); else if(o==160) v=urx.nivel(cyc); if(v!=entv[i]){ entv[i]=v; cambia=true; } ENTRADA(C.ent[i][0],v); } return cambia; }
+    else if(o>=100&&o<116) v=(C.sw>>(o-100))&1; else if(o>=120&&o<128) v=boton(o-120,ms); else if(o>=140&&o<148) v=!boton(o-140,ms); else if(o==160) v=urx.nivel(cyc); else if(o==161) v=ps2.reloj(cyc); else if(o==162) v=ps2.dato(cyc); if(v!=entv[i]){ entv[i]=v; cambia=true; } ENTRADA(C.ent[i][0],v); } return cambia; }
 static bool hay_ad1, hay_da2, hay_cls, hay_oled, hay_hb5;   // los modelos de los Pmod solo se calculan si les llega alguna señal
 static void ev(){ t->eval();
   if(t->zl_clk&&t->zl_rst_n){ cyc++; double s=cyc/FCLK; unsigned d=DIGITALES(); dcur=d;
@@ -124,6 +156,7 @@ static void ev(){ t->eval();
     if(hay_leds){ unsigned m=0; for(int j=0;j<P.nled;j++) if(P.led[j]>=0&&LEE(P.led[j])) m|=1u<<j; if(m!=led_pr){ led_pr=m; fprintf(fled,"%lu,%u\n",(unsigned long)cyc,m); } }
     if(hay_seg){ seg7(); if((cyc&63)==0) seg7_escribe(false); }
     if(hay_utx){ int c=utx.step(cyc,LEE(P.utx)); if(c>=0) fprintf(fu,"%d,%.9f\n",c,cyc/FCLK); }
+    if(hay_vga){ unsigned rgb=0; for(int j=0;j<12;j++) if(P.vga[j]>=0&&LEE(P.vga[j])) rgb|=1u<<(j<4?8+j:j<8?j:j-8); /* 0x0RGB: rojo arriba, azul abajo */ vga->step(cyc,P.vga[12]<0||LEE(P.vga[12]),P.vga[13]<0||LEE(P.vga[13]),(uint16_t)rgb,fv); }
     if(entradas(s)) t->eval();
     d=DIGITALES()|(unsigned)a0.sd<<NDIG|(unsigned)a1.sd<<(NDIG+1); if(d!=prev){ prev=d; fprintf(fd,"%lu,%u\n",(unsigned long)cyc,d); }
     static double pa=-1,pb=-1; if(da.v!=pa||db.v!=pb){ pa=da.v; pb=db.v; fprintf(fa,"%lu,%.5f,%.5f\n",(unsigned long)cyc,pa,pb); }
@@ -148,13 +181,13 @@ struct Maestro : AxiLite {
     espera(b->rvalid,"AXI_LECTURA"); uint64_t r=*b->rdata; tick(true,1); *b->rready=0;
     fprintf(fx,"%lu,R,%llx,%llx\n",(unsigned long)cyc,(unsigned long long)a0,(unsigned long long)(uint32_t)r); return r; } };
 #endif
-static FILE* abre(const char* n,const char* m){ char p[1024]; snprintf(p,1024,"%s/%s",getenv("SALIDA"),n); return fopen(p,m); }
+FILE* abre(const char* n,const char* m){ char p[1024]; snprintf(p,1024,"%s/%s",getenv("SALIDA"),n); return fopen(p,m); }
 static void vivo(){ char p[1024]; snprintf(p,1024,"%s/vivo.txt",getenv("SALIDA")); struct stat st; if(stat(p,&st)) return;
   if(st.st_mtim.tv_sec==vt.tv_sec&&st.st_mtim.tv_nsec==vt.tv_nsec) return; vt=st.st_mtim; FILE* f=fopen(p,"r"); if(!f) return;
   int sw,b[4]; Canal g[2]; bool ok=fscanf(f,"%d %d %d %d %d",&sw,b,b+1,b+2,b+3)==5; for(auto& x:g) ok&=fscanf(f,"%d %lf %lf %lf %lf %lf",&x.forma,&x.f,&x.a,&x.o,&x.d,&x.ph)==6; int psw,esw; unsigned vm; bool hp=fscanf(f,"%d",&psw)==1, he=hp&&fscanf(f,"%d",&esw)==1, hv=he&&fscanf(f,"%u",&vm)==1; fclose(f);
   if(ok){ C.sw=sw&0xFFFF; C.g[0]=g[0]; C.g[1]=g[1]; if(hp) C.psw=psw&15; if(he) C.esw=esw&1; C.viv=hv?vm:0; } }
 static void arranca(){
-  for(int& x:P.seg) x=-1;
+  for(int& x:P.seg) x=-1; for(int& x:P.vga) x=-1;
   fd=abre("digital.csv","w"); fa=abre("analogico.csv","w"); fl=abre("protocolo.txt","w"); fi=abre("ila.csv","w"); fx=abre("axi.csv","w");
   if(FILE* c=abre("conf.txt","r")){ bool ok=true; auto I=[&](int& x){ ok&=fscanf(c,"%d",&x)==1; }; auto D=[&](double& x){ ok&=fscanf(c,"%lf",&x)==1; };
     for(auto& g:C.g){ I(g.forma); D(g.f); D(g.a); D(g.o); D(g.d); D(g.ph); } I(C.src[0]); I(C.src[1]); I(C.sw); for(auto& b:C.btn){ D(b[0]); D(b[1]); } for(int& p:C.pin) I(p);
@@ -162,13 +195,14 @@ static void arranca(){
     // placa: baudios, botones (inicio y fin en ms), LEDs, display (A-G, punto, AN0-AN7) y UART TX, como índices de LEE()
     auto J=[&](int& x){ return fscanf(c,"%d",&x)==1; };
     if(J(P.baud)&&J(P.nbt)){ if(P.nbt>8||P.nbt<0) P.nbt=0; for(int i=0;i<P.nbt;i++) if(fscanf(c,"%lf %lf",&P.bt[i][0],&P.bt[i][1])!=2) break;
-      if(J(P.nled)){ if(P.nled>32||P.nled<0) P.nled=0; for(int i=0;i<P.nled;i++) J(P.led[i]); } for(int& x:P.seg) J(x); J(P.utx); }
+      if(J(P.nled)){ if(P.nled>32||P.nled<0) P.nled=0; for(int i=0;i<P.nled;i++) J(P.led[i]); } for(int& x:P.seg) J(x); J(P.utx); for(int& x:P.vga) if(!J(x)) break; }
     fclose(c); }
   for(int& x:entv) x=-1; hay_ad1=C.pin[0]>=0||C.pin[1]>=0; hay_da2=C.pin[2]>=0||C.pin[3]>=0||C.pin[4]>=0||C.pin[5]>=0;
   hay_cls=C.cls[0]>=0||C.cls[2]>=0; if(hay_cls) fc=abre("cls.csv","w");
   hay_oled=C.ole[0]>=0||C.ole[2]>=0; if(hay_oled) fo=abre("oled.csv","w");
   hay_hb5=C.hb5[0]>=0||C.hb5[1]>=0; if(hay_hb5) fm=abre("motor.csv","w");
-  if(P.baud<300) P.baud=115200; urx.bitc=utx.bitc=FCLK/P.baud;
+  if(P.baud<300) P.baud=115200; urx.bitc=utx.bitc=FCLK/P.baud; ps2.bitc=FCLK/12500;
+  hay_vga=P.vga[12]>=0&&P.vga[13]>=0; if(hay_vga){ vga=new Vga(); vga->ppx=FCLK/25e6; fv=abre("vga.csv","w"); }
   hay_leds=false; for(int j=0;j<P.nled;j++) hay_leds|=P.led[j]>=0; if(hay_leds) fled=abre("leds.csv","w");
   hay_seg=false; for(int i=8;i<16;i++) hay_seg|=P.seg[i]>=0; if(hay_seg) f7=abre("seg7.csv","w");
   hay_utx=P.utx>=0; if(hay_utx) fu=abre("uart_t.txt","w");
@@ -191,6 +225,7 @@ int main(){ arranca();
     if(sscanf(l,"run %llu %3999s",&n,m)==2){ vivo(); meta+=n; while(cyc<meta) ciclo(); vuelca();
       char tmp[4100]; snprintf(tmp,sizeof tmp,"%s.tmp",m); if(FILE* f=fopen(tmp,"w")){ fprintf(f,"%.9f",cyc/FCLK); fclose(f); rename(tmp,m); } }
     else if(sscanf(l,"rx %llu %3999s",&n,m)==2){ uint8_t b[512]; int k=0; for(char* q=m;q[0]&&q[1]&&k<512;q+=2){ unsigned v; if(sscanf(q,"%2x",&v)!=1) break; b[k++]=(uint8_t)v; } urx.pon(cyc+n,b,k); }   // texto del terminal: «rx <ciclos desde ahora> <hex>»
+    else if(sscanf(l,"ps2 %llu %3999s",&n,m)==2){ uint8_t b[512]; int k=0; for(char* q=m;q[0]&&q[1]&&k<512;q+=2){ unsigned v; if(sscanf(q,"%2x",&v)!=1) break; b[k++]=(uint8_t)v; } ps2.pon(cyc+n,b,k); }   // teclado: «ps2 <ciclos desde ahora> <hex>» (códigos del set 2)
     else if(!strncmp(l,"quit",4)) break; }
   vuelca(); t->final(); return 0; }
 #endif

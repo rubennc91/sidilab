@@ -1,6 +1,6 @@
-"""Actualizaciones de ZyboLab instalado en Windows (distribución WSL «ZyboLab»).
+"""Actualizaciones de SiDiLab instalado en Windows (distribución WSL «SiDiLab»).
 
-La distribución es la imagen de Docker de los alumnos (ghcr.io/rubennc91/zybolab) exportada.
+La distribución es la imagen de Docker de los alumnos (ghcr.io/rubennc91/sidilab) exportada.
 El programa vive en las últimas capas de la imagen, que solo tocan /app y /cache y pesan menos de 1 MB.
 Si solo cambian esas capas, se descargan y se aplican aquí («rápida»); si cambia algo más
 (herramientas, Renode...), hay que descargar el instalador nuevo.
@@ -11,10 +11,10 @@ Si solo cambian esas capas, se descargan y se aplican aquí («rápida»); si ca
 """
 import hashlib, io, json, os, shutil, sys, tarfile, urllib.request
 
-REPO = "rubennc91/zybolab"
+REPO = "rubennc91/sidilab"
 ETIQUETA = "latest"
-VERSION = "/etc/zybolab/version.json"
-DESCARGA = "https://github.com/rubennc91/zybolab/releases/latest"  # página del instalador nuevo
+VERSION = "/etc/sidilab/version.json"
+DESCARGA = "https://github.com/rubennc91/sidilab/releases/latest"  # página del instalador nuevo
 PERMITIDO = ("app", "cache")  # lo único que puede tocar una actualización rápida
 MAX_CAPA = 20_000_000
 ACEPTA = ",".join(("application/vnd.oci.image.index.v1+json", "application/vnd.oci.image.manifest.v1+json",
@@ -27,7 +27,7 @@ def _token():
 
 
 def _pide(tok, ruta, acepta=ACEPTA, json_=True):
-    q = urllib.request.Request(f"https://ghcr.io/v2/{REPO}/{ruta}", headers={"Authorization": "Bearer " + tok, "Accept": acepta, "User-Agent": "ZyboLab"})
+    q = urllib.request.Request(f"https://ghcr.io/v2/{REPO}/{ruta}", headers={"Authorization": "Bearer " + tok, "Accept": acepta, "User-Agent": "SiDiLab"})
     with urllib.request.urlopen(q, timeout=30) as r:
         return (r.headers.get("Docker-Content-Digest"), json.load(r)) if json_ else r.read()
 
@@ -143,7 +143,7 @@ def _aplica_capa(tf, raiz):
 def aplica():
     v = instalada()
     if not v:
-        return "ZyboLab no está instalado con el instalador de Windows."
+        return "SiDiLab no está instalado con el instalador de Windows."
     tok = _token()
     r = remota(tok)
     if r["digest"] == v["digest"]:
@@ -152,7 +152,7 @@ def aplica():
     if [c[0] for c in r["capas"][:b]] != [c[0] for c in v["capas"][:b]]:
         return f"Esta versión cambia también las herramientas: descarga el instalador nuevo de {DESCARGA}"
     # Se monta /app y /cache nuevos aparte y después se cambian por los viejos.
-    nuevo = "/var/tmp/zybolab-nuevo"
+    nuevo = "/var/tmp/sidilab-nuevo"
     shutil.rmtree(nuevo, ignore_errors=True)
     os.makedirs(nuevo)
     for x in datos:
@@ -197,7 +197,7 @@ if __name__ == "__main__":
             e = aplica()
         except Exception as x:
             e = f"No se ha podido actualizar ({x}). Se mantiene la versión anterior."
-        print(e or "ZyboLab está actualizado.")
+        print(e or "SiDiLab está actualizado.")
         sys.exit(1 if e else 0)
     elif op == "--version" and len(sys.argv) > 2:
         tok = _token()

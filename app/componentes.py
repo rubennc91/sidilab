@@ -186,7 +186,7 @@ def interfaz_axi(puertos):
     for pre, g in sorted(grupos.items(), key=lambda x: (not re.fullmatch(r"s\d*_axi", x[0]), x[0])):
         if AXI_IMPRESCINDIBLES <= set(g) and "aclk" in g and "aresetn" in g:
             if g["wdata"]["ancho"] != 32 or g["rdata"]["ancho"] != 32:
-                raise ErrorVHDL(f"La interfaz {pre.upper()} tiene datos de {g['wdata']['ancho']} bits; ZyboLab solo admite AXI4-Lite de 32 bits")
+                raise ErrorVHDL(f"La interfaz {pre.upper()} tiene datos de {g['wdata']['ancho']} bits; SiDiLab solo admite AXI4-Lite de 32 bits")
             if g["awaddr"]["ancho"] > 16:
                 raise ErrorVHDL(f"La interfaz {pre.upper()} usa {g['awaddr']['ancho']} bits de dirección; el máximo es 16 (64 KB)")
             nombres = {g[k]["nombre"].lower() for k in g}
@@ -221,7 +221,7 @@ def interfaz(fuentes, top=None):
     usuario = [p for p in e["puertos"] if not (axi and p["nombre"].lower() in axi["propios"])]
     for p in usuario:
         if p["dir"] == "inout":
-            raise ErrorVHDL(f"{e['nombre']}: el puerto {p['nombre']} es inout; ZyboLab aún no admite puertos bidireccionales", e["fichero"], e["linea"])
+            raise ErrorVHDL(f"{e['nombre']}: el puerto {p['nombre']} es inout; SiDiLab aún no admite puertos bidireccionales", e["fichero"], e["linea"])
         if p["ancho"] > 32:
             raise ErrorVHDL(f"{e['nombre']}: el puerto {p['nombre']} tiene {p['ancho']} bits; el máximo es 32", e["fichero"], e["linea"])
     return dict(top=e["nombre"], ip=nombre_ip(e["nombre"]), fichero=e["fichero"], axi=axi, puertos=usuario,
@@ -253,8 +253,8 @@ def sustitutos(fuentes):
             if m:
                 cero = "(others => '0')" if "(" in m[1] else "'0'"
                 cuerpo += "".join(f"  {n.strip()} <= {cero};\n" for n in nombres.split(","))
-        r[f"zybolab_{nom.lower()}.vhd"] = (f"-- Sustituto de {nom} (IP de depuración de Xilinx) generado por ZyboLab: no hace nada.\n"
-                                           f"-- Para ver señales internas, usa el analizador lógico de ZyboLab.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\n\n"
+        r[f"sidilab_{nom.lower()}.vhd"] = (f"-- Sustituto de {nom} (IP de depuración de Xilinx) generado por SiDiLab: no hace nada.\n"
+                                           f"-- Para ver señales internas, usa el analizador lógico de SiDiLab.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\n\n"
                                            f"entity {nom} is\n" + (f"  generic ({gens});\n" if gens.strip() else "") + (f"  port ({ports});\n" if ports.strip() else "")
                                            + f"end entity;\n\narchitecture vacia of {nom} is\nbegin\n{cuerpo}end architecture;\n")
     return r
@@ -730,7 +730,7 @@ begin
 
 
 \t-- Add user logic here
-\t-- (ZyboLab) Mientras no escribas la lógica, las salidas valen 0.
+\t-- (SiDiLab) Mientras no escribas la lógica, las salidas valen 0.
 {salidas}
 \t-- User logic ends
 

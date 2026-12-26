@@ -1,11 +1,11 @@
-"""Motor de ZyboLab: convierte el diagrama y las fuentes del alumno en una simulacion PS + PL."""
+"""Motor de SiDiLab: convierte el diagrama y las fuentes del alumno en una simulacion PS + PL."""
 import functools, hashlib, json, os, re, shutil, subprocess, tempfile, threading
 from pathlib import Path
 import componentes as CO
 import placas
 
 AQUI = Path(__file__).resolve().parent
-CACHE = Path(os.environ.get("ZYBOLAB_CACHE", AQUI / ".cache"))
+CACHE = Path(os.environ.get("SIDILAB_CACHE", AQUI / ".cache"))
 RENODE = Path(os.environ.get("RENODE", "/opt/renode"))
 ESW = Path(os.environ.get("EMBEDDEDSW", "/opt/embeddedsw"))
 FCLK = 50_000_000
@@ -34,13 +34,14 @@ VALIDAS = {("ps7.M_AXI", f"{i}.S_AXI") for i in IPS} | {
     ("axi_gpio.IRQ", "ps7.IRQ_F2P"), ("axi_gpio.GPIO", "pines.AXI_GPIO")}
 # Placa (placas/<id>/placa.json): pin de la FPGA de cada elemento, como en el XDC maestro de Digilent. En los Pmod, pines 1-4 y 7-10.
 # La placa es de cada proyecto ("placa": zybo, nexys4 o nexys4ddr); usa_placa() cambia estas variables y con_placa()
-# lo hace, con un cerrojo, en cada petición. Por defecto, la de ZYBOLAB_PLACA.
-PLACA_DEFECTO = os.environ.get("ZYBOLAB_PLACA", "zybo")
+# lo hace, con un cerrojo, en cada petición. Por defecto, la de SIDILAB_PLACA.
+PLACA_DEFECTO = os.environ.get("SIDILAB_PLACA", "zybo")
 # Otros elementos de la placa: nombre para los mensajes; los de NO_SIM aún no se simulan (fase N2)
 OTROS = {**{f"seg{c}": f"segmento {c} del display" for c in "ABCDEFG"}, "dp": "punto decimal del display", **{f"an{i}": f"ánodo AN{i} del display" for i in range(8)},
          "uart_rx": "UART RX (lo que envía el terminal por USB)", "uart_tx": "UART TX (lo que llega al terminal por USB)", "ps2_clk": "PS/2 CLK", "ps2_data": "PS/2 DATA",
          "vga_hs": "VGA HS", "vga_vs": "VGA VS", "vga_r": "VGA rojo", "vga_g": "VGA verde", "vga_b": "VGA azul", "jxadc": "conector JXADC"}
-NO_SIM = {"ps2_clk": "el teclado PS/2", "ps2_data": "el teclado PS/2", "vga_hs": "la VGA", "vga_vs": "la VGA", "vga_r": "la VGA", "vga_g": "la VGA", "vga_b": "la VGA", "jxadc": "el JXADC"}
+NO_SIM = {"jxadc": "el JXADC"}
+VGA = [*(f"vga_{c}" for c in "rgb"), "vga_hs", "vga_vs"]
 SEG7 = [*(f"seg{c}" for c in "ABCDEFG"), "dp", *(f"an{i}" for i in range(8))]
 
 
@@ -170,7 +171,7 @@ def revisa(p):
             if not re.fullmatch({"ps7": r"[A-Za-z]\w{0,60}\.(c|h)", "pines": re.escape(XDC)}.get(blo, r"[A-Za-z]\w{0,60}\.vhdl?"), n):
                 raise ErrorProyecto(f"Nombre de fichero no admitido: {n}")
             if n.lower() in ("sistema.vhd", "xparameters.h", "xparameters_base.h"):
-                raise ErrorProyecto(f"{n} lo genera ZyboLab; usa otro nombre")
+                raise ErrorProyecto(f"{n} lo genera SiDiLab; usa otro nombre")
             if any(n.lower() == m.lower() for g in fuentes.values() for m in g):
                 raise ErrorProyecto(f"Hay dos ficheros llamados {n}")
             total += len(txt)
@@ -193,6 +194,11 @@ def revisa(p):
     if any(not 0 < ord(x) < 256 for x in texto):
         raise ErrorProyecto("El terminal solo puede enviar caracteres de un byte")
     rx = dict(texto=texto, ms=_num(rx.get("ms", 1), 0, MS_MAX, "Instante de envío (ms)"))
+    teclado = []
+    for x in (p.get("teclado") or [])[:256]:
+        if not (isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[1], str) and re.fullmatch(r"(?:[0-9a-fA-F]{2}){1,8}", x[1])):
+            raise ErrorProyecto("Teclado: cada pulsación es [instante en ms, códigos PS/2 en hexadecimal]")
+        teclado.append((_num(x[0], 0, MS_MAX, "Instante de la tecla (ms)"), x[1].lower()))
     ban = p.get("banco", {})
     cab = {}
     filas12 = [h for h in HUECOS if h.endswith(".1")]
@@ -225,7 +231,7 @@ def revisa(p):
     gi = en.get("giro")
     enc = dict(giro=(0.0, 0.0, 0) if not gi else (*ven(gi[:2], "giro del Pmod ENC"), int(_num(gi[2], -1000, 1000, "Pasos del giro del Pmod ENC"))),
                btn=ven(en.get("btn"), "BTN del Pmod ENC"), sw=int(_num(en.get("sw", 0), 0, 1, "Interruptor del Pmod ENC")))
-    return dict(rx=rx, salida=salida, cab=cab, btn=btn, rebotes=int(bool(ins.get("rebotes"))), pbtn=pbtn, kypd=kypd, enc=enc, psw=int(_num(ins.get("psw", 0), 0, 15, "Interruptores del Pmod SWT")), bloques=bloques, con=con, fuentes=fuentes, gen=gen, sw=int(_num(ins.get("sw", 0), 0, (1 << len(SW)) - 1, "Interruptores")),
+    return dict(rx=rx, teclado=sorted(teclado), salida=salida, cab=cab, btn=btn, rebotes=int(bool(ins.get("rebotes"))), pbtn=pbtn, kypd=kypd, enc=enc, psw=int(_num(ins.get("psw", 0), 0, 15, "Interruptores del Pmod SWT")), bloques=bloques, con=con, fuentes=fuentes, gen=gen, sw=int(_num(ins.get("sw", 0), 0, (1 << len(SW)) - 1, "Interruptores")),
                 baudios=int(_num(ins.get("baudios", 115200), 300, 3_000_000, "Velocidad del terminal (baudios)")), placa=PLACA["id"],
                 ms=_num(ins.get("ms", 3), 0.1, MS_MAX, "Duración (ms)"), propios=propios, orden=[b for b in orden if b in propios],
                 fclk=int(round(fclk * 1e6)), rtl=rtl, D=None)
@@ -330,7 +336,7 @@ def diseno(p, res):
                 D["sin"][k] = x["nombre"]
     if any(x["nivel"] == "error" for x in m):
         raise Fallo
-    # Direcciones: como el Address Editor de Vivado, bloques de 64 KB desde 0x43C00000 que no usen los módulos de ZyboLab
+    # Direcciones: como el Address Editor de Vivado, bloques de 64 KB desde 0x43C00000 que no usen los módulos de SiDiLab
     usadas = {IPS[i]["base"] for i in activas(p)}
     dirs = iter(a for a in range(BASE_AXI, BASE_AXI + 0x400000, 0x10000) if a not in usadas)
     for b in p["orden"]:
@@ -373,7 +379,7 @@ def digitales(ips, p=None):
 
 
 def irqs(p, ips):
-    """{nombre para xparameters: número de interrupción}. Primero las de ZyboLab y luego las de los componentes propios."""
+    """{nombre para xparameters: número de interrupción}. Primero las de SiDiLab y luego las de los componentes propios."""
     r = {i: 61 + n for n, i in enumerate(x for x in ips if IPS[x]["irq"] and (f"{x}.IRQ", "ps7.IRQ_F2P") in p["con"])}
     for b, n in ((p.get("D") or {}).get("irq") or []):
         r[(b, n)] = 61 + len(r)
@@ -446,13 +452,13 @@ def genera_vhdl(ips, p=None):
                     if (q[0], q[1].lower()) == k:
                         puertos.append(f"{nombre} : out std_logic"); asig.append(f"  {nombre} <= {s};" if not vec else f"  {nombre} <= {s}(0);")
         inst.append(f"  {b} : entity work.{I['top']}\n    port map (\n      " + ",\n      ".join(mapa) + ");\n")
-    return ("-- Generado por ZyboLab a partir del diagrama (como el wrapper del block design). No se edita.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\n"
+    return ("-- Generado por SiDiLab a partir del diagrama (como el wrapper del block design). No se edita.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\n"
             "entity sistema is\n  port (\n    " + ";\n    ".join(puertos) + "\n  );\nend entity;\n\narchitecture estructural of sistema is\n" + "\n".join(senales)
             + "\nbegin\n\n" + "\n".join(inst) + ("\n" + "\n".join(asig) + "\n" if asig else "") + "\nend architecture;\n")
 
 
 def genera_xparameters(p, ips):
-    s = ["/* Generado por ZyboLab a partir del diagrama. No se edita. */", "#ifndef XPARAMETERS_H", "#define XPARAMETERS_H", '#include "xparameters_base.h"', ""]
+    s = ["/* Generado por SiDiLab a partir del diagrama. No se edita. */", "#ifndef XPARAMETERS_H", "#define XPARAMETERS_H", '#include "xparameters_base.h"', ""]
     for i in ips:
         if i == "axi_gpio":    # nombres del xparameters.h de Vivado para un AXI GPIO de dos canales con interrupción
             s += ["/* Definitions for peripheral AXI_GPIO_0 (cerrado) */", "#define XPAR_AXI_GPIO_0_DEVICE_ID 0", f"#define XPAR_AXI_GPIO_0_BASEADDR 0x{IPS[i]['base']:08X}",
@@ -656,10 +662,10 @@ def rutas(p, ips, res):
     res["pines"] = {pk: dict(senal=dig[k][0], dir=dig[k][4]) for pk, k in idx.items()}
     ent = {k: 0 for k, d in enumerate(dig) if d[4] == "in"}
     # Entradas de la placa (los códigos los entiende entradas() en nativo/puente.cpp): 100+i SW, 120+i botón, 140+i botón
-    # activo a nivel bajo (CPU_RESET de la Nexys), 160 la línea RX del UART por USB
+    # activo a nivel bajo (CPU_RESET de la Nexys), 160 la línea RX del UART por USB, 161 y 162 el reloj y el dato del teclado PS/2
     O = PLACA["otros"]
     for pk, cod in [*((pk, 100 + i) for i, pk in enumerate(SW)), *((b[0], (140 if "baja" in b[2:] else 120) + i) for i, b in enumerate(PLACA["btn"])),
-                    *([(O["uart_rx"], 160)] if "uart_rx" in O else [])]:
+                    *([(O["uart_rx"], 160)] if "uart_rx" in O else []), *([(O["ps2_clk"], 161), (O["ps2_data"], 162)] if "ps2_clk" in O else [])]:
         if pk in idx:
             if dig[idx[pk]][4] == "in":
                 ent[idx[pk]] = cod
@@ -674,11 +680,14 @@ def rutas(p, ips, res):
             return -1
         return idx[pk]
     placa_dev = dict(led=[sale(pk) for pk in LED] if PLACA["id"] != "zybo" else [], seg=[sale(O[k]) if k in O else -1 for k in SEG7],
-                     utx=sale(O["uart_tx"]) if "uart_tx" in O else -1)
+                     utx=sale(O["uart_tx"]) if "uart_tx" in O else -1,
+                     vga=[sale(pk) for k in VGA for pk in (O[k] if isinstance(O[k], list) else [O[k]])] if all(k in O for k in VGA) else [-1] * 14)
+    if any(k >= 0 for k in placa_dev["vga"][:12]) and min(placa_dev["vga"][12:]) < 0:
+        av("VGA: hay colores asignados pero falta HSYNC o VSYNC. Sin los dos sincronismos el monitor no muestra nada.")
     if any(k >= 0 for k in placa_dev["seg"][:8]) and all(k < 0 for k in placa_dev["seg"][8:]):
         av("Display: hay segmentos asignados pero ningún ánodo (AN0 a AN7). Sin un ánodo a 0 no se enciende ningún dígito.")
     for que in sorted({SIN_SIM[pk] for pk in idx if pk in SIN_SIM}):
-        av(f"ZyboLab todavía no simula {que}: sus señales se ven en el analizador lógico, pero no en el banco.")
+        av(f"SiDiLab todavía no simula {que}: sus señales se ven en el analizador lógico, pero no en el banco.")
     dev = {"_placa": placa_dev}
     for d, pat in DISPOSITIVOS.items():
         h, n = p["cab"][d], "Pmod " + d.upper()
@@ -701,7 +710,7 @@ def rutas(p, ips, res):
             elif dr == "out" and dig[k][4] == "out":
                 av(f"{n}: {nom} y {dig[k][3]} son dos salidas unidas en {pk}: cortocircuito en la placa real.")
             elif dr == "in" and k >= MAX_DIG:
-                av(f"{n}: {dig[k][3]} queda fuera de las {MAX_DIG} señales que registra ZyboLab; quita algún puerto externo que no uses.")
+                av(f"{n}: {dig[k][3]} queda fuera de las {MAX_DIG} señales que registra SiDiLab; quita algún puerto externo que no uses.")
             elif dr == "in":
                 dev[d][nom] = k
             else:
@@ -726,7 +735,7 @@ def rutas(p, ips, res):
             elif dr == "out" and dig[k][4] == "out":
                 av(f"{n}: {nom} y {dig[k][3]} son dos salidas unidas en {pk}: cortocircuito en la placa real.")
             elif dr == "in" and k >= MAX_DIG:
-                av(f"{n}: {dig[k][3]} queda fuera de las {MAX_DIG} señales que registra ZyboLab y no se verá; quita algún puerto externo que no uses.")
+                av(f"{n}: {dig[k][3]} queda fuera de las {MAX_DIG} señales que registra SiDiLab y no se verá; quita algún puerto externo que no uses.")
             elif dr == "in" and d in ("kypd", "cls", "oled", "hb5"):
                 dev.setdefault(d, {})[nom] = k
             elif dr == "out":
@@ -818,7 +827,7 @@ def compila_pl(p, ips, res):
             vhd.update({f: (AQUI / "modulos" / "cerrados" / f).read_text(encoding="utf-8") for f in IPS[i]["ficheros"]})
     for f, nom in CO.faltan(vhd):
         res["mensajes"].append(dict(nivel="error", origen="VHDL", fichero=f, linea=1, col=1,
-                                    texto=f"Se declara el componente {nom}, pero no hay ningún fichero con su entidad. Si es una IP de Xilinx (clk_wiz, FIFO, BRAM...), ZyboLab aún no la simula; súbela en VHDL o quítala."))
+                                    texto=f"Se declara el componente {nom}, pero no hay ningún fichero con su entidad. Si es una IP de Xilinx (clk_wiz, FIFO, BRAM...), SiDiLab aún no la simula; súbela en VHDL o quítala."))
     if any(m["nivel"] == "error" for m in res["mensajes"]):
         raise Fallo
     sus = CO.sustitutos(vhd)
@@ -1016,7 +1025,7 @@ def prepara(p, ips, so, elf, d, ruta, final):
         *(pin("ad1", n) for n in ("CS", "SCLK")), *(pin("da2", n) for n in ("SYNC", "SCLK", "DINA", "DINB")), len(ent), *(x for kv in ent.items() for x in kv),
         p["psw"], *(x for b in p["pbtn"] for x in b), *(pin("kypd", f"COL{i}") for i in (1, 2, 3, 4)), *(x for b in p["kypd"] for x in b),
         *p["enc"]["giro"], *p["enc"]["btn"], p["enc"]["sw"], *(pin("cls", n) for n in ("SS", "MOSI", "SCK")), *(pin("oled", n) for n in ("CS", "SDIN", "SCLK", "DC", "RES", "VBATC", "VDDC")), *(pin("hb5", n) for n in ("DIR", "EN")), p.get("rebotes", 0),
-        p["baudios"], len(p["btn"]), *(x for b in p["btn"] for x in b), len(dev["_placa"]["led"]), *dev["_placa"]["led"], *dev["_placa"]["seg"], dev["_placa"]["utx"]])))
+        p["baudios"], len(p["btn"]), *(x for b in p["btn"] for x in b), len(dev["_placa"]["led"]), *dev["_placa"]["led"], *dev["_placa"]["seg"], dev["_placa"]["utx"], *dev["_placa"]["vga"]])))
     n = max(1, len(irqs(p, ips)))
     gic = ("0 -> gic@29" if n == 1 else f"[0-{n-1}] -> gic@[29-{28+n}]")
     fin = max([b for b, _ in mapa_axi(p, ips)] + [BASE_AXI + 0x20000]) + 0x10000 - BASE_AXI   # hasta el último IP
@@ -1076,6 +1085,22 @@ def protocolo(txt, ips, dev, res, sm, antes=None):
             if er > a.get("errores", 0):
                 sm("aviso", f"UART: {er - a.get('errores', 0)} {'byte' if er - a.get('errores', 0) == 1 else 'bytes'} con error de trama (el bit de parada no estaba a 1). ¿Coinciden la velocidad del terminal ({bd} baudios) y la de tu diseño?")
             continue
+        if x[0] == "VGA" and len(x) == 8:
+            fr, hper, hpul, vper, vpul, hinv, vinv = map(int, x[1:]); a = (antes or {}).get("VGA", {})
+            fc = float((res.get("trazas") or {}).get("fclk") or 100e6)
+            res["protocolo"]["VGA"] = dict(fotogramas=fr, linea_us=round(hper / fc * 1e6, 2) if hper else 0, lineas=vper, hsync_us=round(hpul / fc * 1e6, 2) if hpul else 0, vsync_lineas=vpul)
+            if not a and not fr:
+                sm("aviso", "VGA: el monitor no ha recibido ninguna imagen completa. Cada imagen tarda 16,7 ms y la primera empieza tras el primer VSYNC: simula al menos 35 ms." if hper else "VGA: no llega HSYNC (no cambia). Comprueba el contador horizontal y el pin de vga_hs en el XDC.")
+            if not a:
+                if hper and not 0.98 < hper / fc / 31.778e-6 < 1.02:
+                    sm("aviso", f"VGA: cada línea dura {hper / fc * 1e6:.2f} µs y en 640 × 480 a 60 Hz son 31,78 µs (800 píxeles de unos 40 ns). Revisa el divisor del reloj de píxel y los contadores.")
+                if vper and not 520 <= vper <= 530:
+                    sm("aviso", f"VGA: cada imagen tiene {vper} líneas y en 640 × 480 a 60 Hz son 525 (480 visibles, 10 + 2 + 33 de sincronismo y pórticos).")
+                if hpul and hper and not 0.08 < hpul / hper < 0.16:
+                    sm("aviso", f"VGA: el pulso de HSYNC dura {hpul / fc * 1e6:.2f} µs y deberían ser 3,81 µs (96 píxeles). ¿Está invertida la polaridad?")
+                if hinv or vinv:
+                    sm("info", "VGA: " + " y ".join(n for n, s in (("HSYNC", hinv), ("VSYNC", vinv)) if s) + " va con el pulso a 1; en 640 × 480 a 60 Hz los dos pulsos son a 0. Muchos monitores lo aceptan igual.")
+            continue
         if x[0] == "OLEDX" and len(x) == 4 and "OLED" in res["protocolo"]:
             sv, mo, ns = map(int, x[1:]); a = (antes or {}).get("OLED", {})
             res["protocolo"]["OLED"].update(sin_vdd=sv, mal_on=mo, nosim=ns)
@@ -1084,7 +1109,7 @@ def protocolo(txt, ips, dev, res, sm, antes=None):
             if mo > a.get("mal_on", 0):
                 sm("aviso", "Pmod OLED: se ha encendido la pantalla (AF) sin la bomba de carga (8D 14) o sin el panel (VBATC a 0). Sigue la secuencia de encendido de la ficha.")
             if ns > a.get("nosim", 0):
-                sm("aviso", "Pmod OLED: ha recibido comandos que ZyboLab no simula; la imagen puede no coincidir con la real.")
+                sm("aviso", "Pmod OLED: ha recibido comandos que SiDiLab no simula; la imagen puede no coincidir con la real.")
             continue
         if x[0] == "PROTO" and len(x) == 6:
             n, tr, co, ra, f = x[1], *map(int, x[2:5]), float(x[5])
@@ -1114,6 +1139,7 @@ def ejecuta(p, ips, so, elf, d, res, ruta):
     if solo:
         try:
             rx = f"rx {round(p['rx']['ms'] * p['fclk'] / 1000)} {p['rx']['texto'].encode('latin-1').hex()}\n" if p["rtl"] and p["rx"]["texto"] else ""
+            rx += "".join(f"ps2 {round(ms * p['fclk'] / 1000)} {h}\n" for ms, h in p["teclado"]) if p["rtl"] else ""
             r = subprocess.run([solo], input=f"{rx}run {round(p['ms'] * p['fclk'] / 1000)} {d / 'fin'}\nquit\n", cwd=d, env=env, capture_output=True, text=True, timeout=90)
             log, rc = r.stdout + r.stderr + ("Machine paused" if (d / "fin").exists() else ""), r.returncode
         except subprocess.TimeoutExpired:
@@ -1144,7 +1170,45 @@ def ejecuta(p, ips, so, elf, d, res, ruta):
     res["trazas"]["motor"] = motor_trazas(lee("motor.csv").splitlines(), 0)[0]
     res["trazas"]["leds"] = serie_trazas(lee("leds.csv").splitlines(), 0, n=1)[0]
     res["trazas"]["seg7"] = serie_trazas(lee("seg7.csv").splitlines(), 0, n=8)[0]
+    res["trazas"]["vga"] = vga_trazas(d, lee("vga.csv").splitlines(), 0)
     res["trazas"].update(depura_trazas(lee("ila.csv").splitlines(), lee("axi.csv").splitlines(), lee_ila(so), sm)[0])
+
+
+def png(rgb12, w=640, h=480):
+    """Fotograma de 12 bits (0x0RGB, 2 bytes por píxel) a PNG en base64, sin bibliotecas externas."""
+    import base64, struct, zlib
+    a = memoryview(rgb12).cast("H")
+    tab = bytes(range(0, 256, 17))
+    filas = bytearray()
+    for y in range(h):
+        filas.append(0)
+        for v in a[y * w:(y + 1) * w]:
+            filas += bytes((tab[v >> 8 & 15], tab[v >> 4 & 15], tab[v & 15]))
+    trozo = lambda k, x: struct.pack(">I", len(x)) + k + x + struct.pack(">I", zlib.crc32(k + x) & 0xFFFFFFFF)
+    return "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + trozo(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                                                         + trozo(b"IDAT", zlib.compress(bytes(filas), 6)) + trozo(b"IEND", b"")).decode()
+
+
+MAX_VGA = 12
+
+
+def vga_trazas(d, lineas, c0, c1=None):
+    """Fotogramas del monitor VGA: [[ciclo, png], ...]; solo los que cambian, y como mucho MAX_VGA (los últimos)."""
+    out, prev = [], None
+    for l in lineas:
+        x = l.split(",")
+        if len(x) != 2 or not x[0].isdigit() or not x[1].isdigit():
+            continue
+        c = int(x[1])
+        if c < c0 or (c1 is not None and c >= c1):
+            continue
+        f = Path(d) / f"vga_{x[0]}.bin"
+        if not f.exists():
+            continue
+        crudo = f.read_bytes()
+        if crudo != prev:
+            out.append([c - c0, crudo]); prev = crudo
+    return [[c, png(b)] for c, b in out[-MAX_VGA:]]
 
 
 def cls_trazas(lineas, c0, c1=None, previo=None):
@@ -1243,7 +1307,7 @@ def simula(proyecto):
     ips = activas(p)
     with _cerrojo:
         CACHE.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="zybolab_") as t:
+        with tempfile.TemporaryDirectory(prefix="sidilab_") as t:
             d = Path(t)
             try:
                 diseno(p, res)
@@ -1377,5 +1441,13 @@ def _catalogo(profesor):
                                        fuentes={"demo": {"nexys_demo.vhd": lee("soluciones/ejemplos/nexys", "nexys_demo.vhd")}, "pines": {q["xdc"]: lee("soluciones/ejemplos/nexys", q["xdc"])}},
                                        banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1=None, m1=None, s2=None, m2=None),
                                        tx="Hola", ins=dict(ms=20, sw=0xA5C3, psw=0, btn=[None] * len(q["btn"]))))
+            PV = [["clk", "in", 1], ["vga_r", "out", 4], ["vga_g", "out", 4], ["vga_b", "out", 4], ["vga_hs", "out", 1], ["vga_vs", "out", 1], ["ps2_clk", "in", 1], ["ps2_data", "in", 1], ["seg", "out", 7], ["dp", "out", 1], ["an", "out", 8]]
+            ej[i + "_vga"] = dict(titulo=f"VGA y teclado ({nom})", placa=i,
+                                  texto="Barras de color en el monitor VGA (640 × 480 a 60 Hz) y, en el display, el código PS/2 de la última tecla. Activa el teclado del banco, escribe y pulsa Simular: hacen falta unos 35 ms para ver la primera imagen.",
+                                  proyecto=dict(placa=i, bloques=["pines", "vga"], conexiones=[], mesa=[],
+                                                propios={"vga": dict(top="nexys_vga", axi=False, puertos=PV)},
+                                                fuentes={"vga": {"nexys_vga.vhd": lee("soluciones/ejemplos/nexys", "nexys_vga.vhd")}, "pines": {q["xdc"]: lee("soluciones/ejemplos/nexys", i + "_vga.xdc")}},
+                                                banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1=None, m1=None, s2=None, m2=None),
+                                                teclado=[[2, "1c"], [3, "f01c"]], ins=dict(ms=36, sw=0, psw=0, btn=[None] * len(q["btn"]))))
     pl = {i: dict(placas.publica(q), plantilla=lee("modulos", q["xdc_rtl"])) for i in placas.disponibles() for q in [placas.carga(i)]}
     return dict(plantillas=r, soluciones=sol, ejemplos=ej, xdc_rtl=lee("modulos", PLACA["xdc_rtl"]), placa=placas.publica(PLACA), placas=pl, placa_defecto=PLACA_DEFECTO)

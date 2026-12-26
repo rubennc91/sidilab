@@ -1,4 +1,4 @@
--- axi_gpio: GPIO cerrado de ZyboLab (los alumnos no ven este fichero). Mismo mapa de registros que el AXI GPIO
+-- axi_gpio: GPIO cerrado de SiDiLab (los alumnos no ven este fichero). Mismo mapa de registros que el AXI GPIO
 -- de Xilinx configurado con dos canales: canal 1 de 8 salidas y canal 2 de 8 entradas, con interrupción.
 --   0x000 GPIO_DATA   canal 1 (salidas): se escribe y se lee lo escrito
 --   0x004 GPIO_TRI    canal 1: siempre 0 (todas salidas); las escrituras se ignoran

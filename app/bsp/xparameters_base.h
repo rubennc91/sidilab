@@ -45,7 +45,7 @@
 #define XPAR_SCUTIMER_INTR XPS_SCU_TMR_INT_ID
 #define XPAR_PS7_CORTEXA9_0_CPU_CLK_FREQ_HZ 666666687
 
-/* AXI GPIO cerrado de ZyboLab (dirección fija): tabla de configuración del controlador xgpio */
+/* AXI GPIO cerrado de SiDiLab (dirección fija): tabla de configuración del controlador xgpio */
 #define XPAR_XGPIO_NUM_INSTANCES 1
 #define XPAR_GPIO_0_DEVICE_ID 0
 #define XPAR_GPIO_0_BASEADDR 0x43C30000

@@ -1,10 +1,10 @@
-"""Servidor local de ZyboLab. Uso: python3 servidor.py [--profesor] [--puerto 8000]"""
+"""Servidor local de SiDiLab. Uso: python3 servidor.py [--profesor] [--puerto 8000]"""
 import re, argparse, json, os, sys, threading, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import motor
 import sesion
 
-arg = argparse.ArgumentParser(description="ZyboLab: laboratorio virtual de la Zybo Z7-10")
+arg = argparse.ArgumentParser(description="SiDiLab: laboratorio virtual de la Zybo Z7-10")
 arg.add_argument("--puerto", type=int, default=8000)
 arg.add_argument("--escucha", default="127.0.0.1", help="usa 0.0.0.0 solo dentro del contenedor Docker")
 arg.add_argument("--profesor", action="store_true", help="permite cargar las soluciones")
@@ -129,7 +129,7 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     print("Preparando las librerías de Xilinx (solo la primera vez)...", flush=True)
     motor.bsp()
-    print(f"ZyboLab listo: abre http://localhost:{A.puerto}", flush=True)
+    print(f"SiDiLab listo: abre http://localhost:{A.puerto}", flush=True)
     threading.Thread(target=busca_actualizacion, daemon=True).start()
     SRV = ThreadingHTTPServer((A.escucha, A.puerto), H)
     SRV.serve_forever()

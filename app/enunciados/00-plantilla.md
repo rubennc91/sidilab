@@ -6,7 +6,7 @@ resumen: Estructura común de las prácticas y retos, y cómo escribir cuestiona
 ---
 # Plantilla de enunciado
 
-Esta guía describe la estructura común de los enunciados de ZyboLab. Cada enunciado es un fichero Markdown en `app/enunciados/`. Copia este fichero, cambia el nombre (por ejemplo `05-p-pwm.md`) y rellena cada apartado. Los ficheros se ordenan por su nombre.
+Esta guía describe la estructura común de los enunciados de SiDiLab. Cada enunciado es un fichero Markdown en `app/enunciados/`. Copia este fichero, cambia el nombre (por ejemplo `05-p-pwm.md`) y rellena cada apartado. Los ficheros se ordenan por su nombre.
 
 :::nota Cabecera
 La primera parte del fichero, entre dos líneas `---`, da los datos que aparecen en la lista: `titulo`, `tipo` (`guia`, `practica`, `reto` o `plantilla`), `nivel`, `duracion` y `resumen`. Además:
@@ -32,12 +32,12 @@ Una práctica es un proyecto guiado y largo, de varias sesiones, que se resuelve
 
 1. **Introducción.** Qué se va a construir y por qué es útil, en uno o dos párrafos. Conviene relacionarlo con una aplicación real (instrumentación, control, audio, señales biomédicas).
 2. **Objetivos de aprendizaje.** De tres a seis verbos medibles: *diseñar*, *simular*, *integrar*, *medir*, *justificar*.
-3. **Material.** Lo que se usa en ZyboLab (placa, Pmods, instrumentos) y su equivalente en el laboratorio físico.
+3. **Material.** Lo que se usa en SiDiLab (placa, Pmods, instrumentos) y su equivalente en el laboratorio físico.
 4. **Funcionamiento.** La explicación detallada: diagrama de bloques en texto o tabla, protocolo, temporización, mapa de registros y fórmulas. Es la parte que el alumno consulta mientras trabaja.
 5. **Desarrollo por hitos.** Cada hito lleva qué hacer, cómo validarlo (simulación, osciloscopio, terminal) y qué se entrega. Si hay nota, indica los puntos.
 6. **Parte avanzada.** Mejoras opcionales que suben nota, sin orden obligatorio.
 7. **Cuestionario.** Preguntas autocorregidas para comprobar la comprensión antes y después de la práctica.
-8. **Entrega.** Qué ficheros y en qué formato. En ZyboLab, el proyecto se guarda con «Guardar proyecto» (`practica.zybolab.json`).
+8. **Entrega.** Qué ficheros y en qué formato. En SiDiLab, el proyecto se guarda con «Guardar proyecto» (`practica.sidilab.json`).
 9. **Lista de comprobación.** Preguntas de autoevaluación del diseño, sin nota.
 10. **Referencias.** Manuales y hojas de datos.
 
@@ -91,6 +91,6 @@ Las soluciones de los cuestionarios van en el propio fichero, que llega al naveg
 ## Consejos de redacción
 
 - Un hito tiene que poder validarse solo: di qué señal mirar y qué valor esperar.
-- En ZyboLab se simulan milisegundos, no segundos: escala los tiempos con un genérico (por ejemplo, un prescaler que en la placa real cuenta 50 000 000 ciclos y en la simulación 50 000).
+- En SiDiLab se simulan milisegundos, no segundos: escala los tiempos con un genérico (por ejemplo, un prescaler que en la placa real cuenta 50 000 000 ciclos y en la simulación 50 000).
 - Las preguntas del cuestionario deberían poder responderse con el apartado de funcionamiento y una simulación; evita las que solo comprueban memoria.
 - Pide en la entrega una declaración del uso de herramientas de IA: qué partes, cómo se validaron y qué se cambió.

@@ -24,7 +24,7 @@ El reparto de tareas entre la lógica programable (PL) y el procesador (PS) es u
 
 ## Material
 
-| En ZyboLab | En el laboratorio |
+| En SiDiLab | En el laboratorio |
 |---|---|
 | Placa Zybo Z7-10 | La misma placa |
 | Pmod DA2 y Pmod AD1, unidos con el puente de cable del banco (salida A del DA2 a la entrada 0 del AD1) | Los mismos Pmods y un cable |
@@ -53,7 +53,7 @@ Para N muestras x[n] con el nivel medio m ya restado:
 - **Frecuencia por cruces:** cuenta los cruces ascendentes por el nivel medio durante una ventana de tiempo T: f ≈ cruces / T. La resolución es 1/T. Usa histéresis (dos umbrales) para que el ruido no genere cruces falsos.
 
 :::nota Elegir la ventana
-Una ventana más larga mejora la resolución en frecuencia pero tarda más en dar el resultado. En ZyboLab se simulan milisegundos: con T = 10 ms la resolución es de 100 Hz.
+Una ventana más larga mejora la resolución en frecuencia pero tarda más en dar el resultado. En SiDiLab se simulan milisegundos: con T = 10 ms la resolución es de 100 Hz.
 :::
 
 ## Parte básica (hasta 7 puntos)
@@ -125,7 +125,7 @@ Se puede hacer cualquiera, en cualquier orden:
 
 Un ZIP con:
 
-- El proyecto de cada hito (`practica.zybolab.json`) y los VHDL y C de los bloques propios.
+- El proyecto de cada hito (`practica.sidilab.json`) y los VHDL y C de los bloques propios.
 - Una memoria en PDF de 20 páginas como máximo: capturas de simulación y del osciloscopio, descripción del flujo hardware-software, comparación PS frente a PL, partes avanzadas y enlaces a vídeos o repositorio, si los hay.
 - La declaración del uso de herramientas de IA: qué partes, cómo se validaron y qué se cambió.
 

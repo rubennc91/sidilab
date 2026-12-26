@@ -2,7 +2,7 @@
 # Instala lo necesario en Ubuntu 24.04 (o WSL2). Si ya esta todo, no hace nada.
 set -euo pipefail
 cd "$(dirname "$0")"
-case "$PWD" in *" "*) echo "Copia la carpeta a una ruta sin espacios, por ejemplo ~/zybolab"; exit 1;; esac
+case "$PWD" in *" "*) echo "Copia la carpeta a una ruta sin espacios, por ejemplo ~/sidilab"; exit 1;; esac
 . /etc/os-release
 if [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID%%.*}" -lt 24 ]; then echo "Hace falta Ubuntu 24.04 o posterior; tienes $VERSION_ID"; exit 1; fi
 falta=""

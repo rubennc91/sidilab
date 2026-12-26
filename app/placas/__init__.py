@@ -1,6 +1,6 @@
 """Perfiles de placa: lo que cambia de una placa a otra (pines, conectores Pmod, reloj, XDC y procesador).
 
-Cada placa vive en placas/<id>/placa.json. La placa activa se elige con la variable ZYBOLAB_PLACA (por defecto, zybo).
+Cada placa vive en placas/<id>/placa.json. La placa activa se elige con la variable SIDILAB_PLACA (por defecto, zybo).
 El motor, los instrumentos y los modelos de los Pmods son comunes a todas.
 """
 import json
@@ -17,7 +17,7 @@ def disponibles():
 
 
 def carga(ident=None):
-    ident = ident or os.environ.get("ZYBOLAB_PLACA", "zybo")
+    ident = ident or os.environ.get("SIDILAB_PLACA", "zybo")
     if not re.fullmatch(r"[a-z0-9_]+", ident) or not (AQUI / ident / "placa.json").is_file():
         raise ValueError(f"Placa desconocida: {ident}. Disponibles: {', '.join(disponibles())}")
     p = json.loads((AQUI / ident / "placa.json").read_text(encoding="utf-8"))

@@ -18,7 +18,7 @@ En H8 la velocidad dependía del ciclo de trabajo, pero también de la carga y d
 
 ### Medir
 
-SA y SB son dos sensores Hall en el eje del motor, en cuadratura (como el ENC de H5). En el modelo de ZyboLab dan **3 ciclos por vuelta del motor**, y la reductora es 1:19. Contando flancos de subida de SA durante una **ventana** fija (0,1 s) se obtiene la velocidad:
+SA y SB son dos sensores Hall en el eje del motor, en cuadratura (como el ENC de H5). En el modelo de SiDiLab dan **3 ciclos por vuelta del motor**, y la reductora es 1:19. Contando flancos de subida de SA durante una **ventana** fija (0,1 s) se obtiene la velocidad:
 
 pulsos = rpm del eje · 19 / 60 · 3 · 0,1
 

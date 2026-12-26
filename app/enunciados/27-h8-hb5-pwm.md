@@ -23,10 +23,10 @@ Una FPGA solo da 0 o 3,3 V y muy poca corriente: no puede mover un motor. El Pmo
 | 3 | SA | Sensor Hall A del motor (H9) |
 | 4 | SB | Sensor Hall B del motor (H9) |
 
-Con una PWM de periodo *T* y EN a 1 durante *t*, el motor ve de media 12 V · *t*/*T* (el **ciclo de trabajo**). Si el periodo es mucho más corto que la inercia del motor (en ZyboLab, 40 ms), este no lo nota y gira a una velocidad casi constante.
+Con una PWM de periodo *T* y EN a 1 durante *t*, el motor ve de media 12 V · *t*/*T* (el **ciclo de trabajo**). Si el periodo es mucho más corto que la inercia del motor (en SiDiLab, 40 ms), este no lo nota y gira a una velocidad casi constante.
 
 :::aviso No cambies DIR con EN a 1
-En el puente real, cambiar DIR mientras conduce puede cortocircuitar 12 V a masa durante un instante. Hay que poner EN a 0, cambiar DIR y volver a activar EN. ZyboLab cuenta las veces que ocurre y avisa.
+En el puente real, cambiar DIR mientras conduce puede cortocircuitar 12 V a masa durante un instante. Hay que poner EN a 0, cambiar DIR y volver a activar EN. SiDiLab cuenta las veces que ocurre y avisa.
 :::
 
 El proyecto de partida tiene el HB5 en JE y simula 300 ms: el motor tarda unos 100 ms en coger velocidad. La ficha del HB5 tiene el modelo del motor y el banco muestra las rpm.
