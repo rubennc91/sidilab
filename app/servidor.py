@@ -46,6 +46,8 @@ def enunciados():
     """Lista de enunciados (app/enunciados/*.md) con los datos de su cabecera «clave: valor» entre líneas ---."""
     r = []
     for f in sorted(ENUN.glob("*.md")):
+        if f.name == "README.md":   # guía para el profesorado: se lee en el repositorio, no en la lista
+            continue
         d = {"id": f.stem}
         t = f.read_text(encoding="utf-8")
         if t.startswith("---\n"):

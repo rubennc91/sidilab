@@ -112,3 +112,60 @@ struct Motor { static constexpr double VM=12, KW=150, TAU=0.04, RED=19; static c
   bool sb() const { return fase()>=2; }
   double rpm() const { return w*60/RED; }               // eje de salida de la reductora; positivo en sentido horario
   double grados() const { double g=std::fmod(th/RED*360,360); return g<0?g+360:g; } };
+// ADXL362 (acelerómetro de la Nexys 4 y del Pmod ACL2) por SPI en modo 0: MOSI se lee al subir SCLK y MISO cambia al
+// bajar, primero el bit de más peso, con CS a 0. Órdenes 0x0A escribir, 0x0B leer y 0x0D leer la FIFO (aquí, vacía),
+// seguidas de la dirección y de los datos, con dirección autoincrementada. Los datos solo se actualizan en modo medida
+// (POWER_CTL = 2). FILTER_CTL[7:6] elige ±2, ±4 u ±8 g (1, 2 o 4 mg por unidad); XDATA es el dato de 12 bits >> 4 y
+// XDATA_L/H el dato de 12 bits con el signo extendido a 16. INTMAP1/2[0] llevan DATA_READY a INT1/INT2 (bit 7: activo a 0).
+struct Adxl362 { uint8_t r[64]={}; bool cs=1,sck=0; int k=0,fase=0; uint8_t sh=0,cmd=0,dir=0,sal=0; bool so=0;
+  double ax=0,ay=0,az=1,temp=25; long bytes=0,cortos=0,sin_medir=0,raras=0,modo_mal=0,leidos_id=0;
+  Adxl362(){ reinicia(); }
+  void reinicia(){ for(auto& x:r) x=0; r[0]=0xAD; r[1]=0x1D; r[2]=0xF2; r[3]=0x01; r[0x0B]=0x40; r[0x2C]=0x13; }
+  bool midiendo() const { return (r[0x2D]&3)==2; }
+  void actualiza(){ if(!midiendo()) return; int rg=r[0x2C]>>6; double mg=rg==0?1:rg==1?2:4;
+    double v[3]={ax,ay,az}; for(int i=0;i<3;i++){ long q=std::lround(v[i]*1000/mg); if(q>2047) q=2047; if(q<-2048) q=-2048; int16_t w=(int16_t)q;
+      r[0x08+i]=(uint8_t)(w>>4); r[14+2*i]=(uint8_t)(w&0xFF); r[15+2*i]=(uint8_t)((w>>8)&0xFF); }
+    int16_t t=(int16_t)std::lround((temp-25)/0.065+350); r[0x14]=(uint8_t)(t&0xFF); r[0x15]=(uint8_t)((t>>8)&0xFF); r[0x0B]|=1; }
+  bool irq(int n) const { uint8_t m=r[n==1?0x2A:0x2B]; bool a=(m&1)&&midiendo()&&(r[0x0B]&1); return (m&0x80)?!a:a; }
+  void byte(uint8_t b){ bytes++;
+    if(fase==0){ cmd=b; fase=1; if(b!=0x0A&&b!=0x0B&&b!=0x0D) { raras++; fase=3; } else if(b==0x0D){ fase=2; sal=0; } return; }
+    if(fase==1){ dir=b&0x3F; fase=2; if(cmd==0x0B){ if(dir<=3) leidos_id++; if(dir>=0x08&&dir<=0x15&&!midiendo()) sin_medir++; sal=r[dir]; } return; }
+    if(fase==2){ if(cmd==0x0A){ if(dir==0x1F&&b==0x52) reinicia(); else if(dir>=0x1F&&dir<=0x2E) r[dir]=b; if(dir==0x2D) actualiza(); dir=(dir+1)&0x3F; }
+      else if(cmd==0x0B){ dir=(dir+1)&0x3F; sal=r[dir]; } else sal=0; } }
+  void step(bool ncs,bool nsck,bool mosi){
+    if(cs&&!ncs){ k=0; sh=0; fase=0; sal=0; so=0; if(nsck) modo_mal++; }
+    else if(!ncs){ if(!sck&&nsck){ sh=(uint8_t)(sh<<1|mosi); if(++k==8){ k=0; byte(sh); sh=0; } }
+      else if(sck&&!nsck){ so=(fase==2&&cmd!=0x0A)?(sal>>(7-k))&1:0; } }
+    if(!cs&&ncs&&k){ cortos++; k=0; }
+    if(ncs) so=0;
+    cs=ncs; sck=nsck; } };
+// ADT7420 (sensor de temperatura de la Nexys 4) por I²C en la dirección 0x4B. Mira los niveles de SCL y SDA en cada ciclo y
+// contesta tirando de SDA a 0 (pull: colector abierto). Registros: 0x00-0x01 temperatura (13 bits, 0,0625 °C, en los bits 15-3;
+// con CONFIG[7] = 1, 16 bits de 0,0078125 °C), 0x02 estado, 0x03 configuración, 0x04-0x0A umbrales, 0x0B identificador (0xCB) y
+// 0x2F reinicio. El primer byte escrito tras la dirección es el puntero; al leer, el puntero avanza con cada byte.
+struct Adt7420 { uint8_t r[0x30]={}; bool scl=1,sda=1,pull=0; int fase=0,nb=0; uint8_t sh=0,ptr=0,sal=0; bool rw=0,primero=0;
+  double temp=25; long starts=0,bytes=0,nack=0,leidas=0,stops=0; int mala=-1;
+  enum { LIBRE, DIR, ACKD, ESCR, ACKE, LEER, ACKM, ESPERA };
+  Adt7420(){ reinicia(); }
+  void reinicia(){ for(auto& x:r) x=0; r[4]=0x20; r[6]=0x05; r[8]=0x49; r[9]=0x80; r[0x0A]=0x05; r[0x0B]=0xCB; actualiza(); }
+  void actualiza(){ int16_t w; if(r[3]&0x80){ long q=std::lround(temp/0.0078125); if(q>32767) q=32767; if(q<-32768) q=-32768; w=(int16_t)q; }
+    else { long q=std::lround(temp/0.0625); if(q>4095) q=4095; if(q<-4096) q=-4096; w=(int16_t)(q*8); }
+    r[0]=(uint8_t)((w>>8)&0xFF); r[1]=(uint8_t)(w&0xFF); r[2]=0x00; }
+  void dato(){ sal=r[ptr<0x30?ptr:0]; if(ptr<=1) leidas++; }
+  void step(bool nscl,bool nsda){
+    if(scl&&nscl&&sda&&!nsda){ starts++; fase=DIR; nb=0; sh=0; pull=0; }                // START (o START repetido)
+    else if(scl&&nscl&&!sda&&nsda){ if(fase!=LIBRE) stops++; fase=LIBRE; pull=0; }   // STOP
+    else if(!scl&&nscl){                                                              // SCL sube: se lee SDA
+      if(fase==DIR||fase==ESCR){ sh=(uint8_t)(sh<<1|nsda); nb++; }
+      else if(fase==ACKM){ if(nsda) fase=ESPERA; } }                                  // NACK del maestro: fin de la lectura
+    else if(scl&&!nscl){                                                              // SCL baja: el sensor cambia SDA
+      if((fase==DIR||fase==ESCR)&&nb==8){ bytes++;
+        if(fase==DIR){ int a=sh>>1; rw=sh&1; if(a==0x4B){ pull=1; fase=ACKD; } else { nack++; mala=a; fase=ESPERA; pull=0; } }
+        else { if(primero){ ptr=sh&0x3F; primero=0; if(ptr==0x2F) reinicia(); } else { if(ptr>=3&&ptr<=0x0A){ r[ptr]=sh; if(ptr==3) actualiza(); } ptr=(ptr+1)&0x3F; }
+          pull=1; fase=ACKE; } }
+      else if(fase==ACKD){ pull=0; nb=0; sh=0; if(rw){ dato(); fase=LEER; pull=!((sal>>7)&1); } else { fase=ESCR; primero=1; } }
+      else if(fase==ACKE){ pull=0; nb=0; sh=0; fase=ESCR; }
+      else if(fase==LEER){ nb++; if(nb<8) pull=!((sal>>(7-nb))&1); else { pull=0; bytes++; fase=ACKM; } }
+      else if(fase==ACKM){ ptr=(ptr+1)&0x3F; dato(); nb=0; fase=LEER; pull=!((sal>>7)&1); }
+      else if(fase==ESPERA) pull=0; }
+    scl=nscl; sda=nsda; } };

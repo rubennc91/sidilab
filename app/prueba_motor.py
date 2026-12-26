@@ -1,5 +1,5 @@
 """Pruebas del motor completo. Uso: RENODE=... EMBEDDEDSW=... python3 prueba_motor.py"""
-import base64, copy, os, time, zlib
+import base64, copy, os, re, time, zlib
 import motor
 cat = motor.catalogo(True)
 CON = [["ps7.M_AXI", "axi_ad1.S_AXI"], ["ps7.M_AXI", "axi_da2.S_AXI"], ["axi_ad1.IRQ", "ps7.IRQ_F2P"], ["axi_ad1.PMOD", "pines.AD1"], ["axi_da2.PMOD", "pines.DA2"]]
@@ -28,7 +28,7 @@ if __name__ == "__main__":
     import placas
     assert motor.PLACA["id"] == "zybo" and motor.XDC == "zybo.xdc" and (motor.RELOJ_PIN, motor.RELOJ_MHZ) == ("K17", 125.0)
     assert motor.PMOD["JC"][1] == "V15" and motor.PMOD["JE"][10] == "Y17" and motor.SW == ["G15", "P15", "W13", "T16"] and motor.BTN[3] == "Y16"
-    assert motor.PINES["M17"] == "LD6 azul" and motor.PINES["K17"] == "reloj de 125 MHz" and len(motor.PINES) == 4 * 8 + 4 + 4 + 7 + 1
+    assert motor.PINES["M17"] == "LD6 azul" and motor.PINES["K17"] == "reloj de 125 MHz" and len(motor.PINES) == 4 * 8 + 4 + 4 + 7 + 1 + 12 and motor.PINES["H16"] == "HDMI TX reloj +"
     assert motor.HUECOS[-1] == "JF.7" and len(motor.HUECOS) == 10 and cat["placa"]["id"] == "zybo" and "zybo.xdc" in cat["plantillas"]["pines"]
     for ident, pines in (("nexys4", ("U9", "E16", "B13", "T8")), ("nexys4ddr", ("J15", "N17", "C17", "H17"))):   # SW0, BTNC, JA1 y LD0
         q = placas.carga(ident); assert q["reloj"] == dict(pin="E3", mhz=100) and q["procesador"] is None and len(q["sw"]) == 16 and len(q["led"]) == 22
@@ -264,6 +264,48 @@ if __name__ == "__main__":
         assert [px(40 + 80 * k, 240) for k in range(8)] == [(255, 255, 255), (255, 255, 0), (0, 255, 255), (0, 255, 0), (255, 0, 255), (255, 0, 0), (0, 0, 255), (0, 0, 0)]
         r = corre(f"{q['nombre']}: VGA con 10 ms (sin imagen completa)", {**pv, "instrumentos": dict(ms=10), "teclado": []})
         assert r["ok"] and not r["trazas"]["vga"] and any("ninguna imagen completa" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+        # fase N3: acelerómetro ADXL362 (placa y Pmod ACL2). 30° en X y -15° en Y a ±2 g: X = 500 mg, Y = -259 mg, Z = 837 mg; en 8 bits (>> 4) 1F, EF y 34
+        va = (EN / "nexys_acl.vhd").read_text(encoding="utf-8"); xa = (EN / f"{ident}_acl.xdc").read_text(encoding="utf-8")
+        pa = dict(placa=ident, bloques=["pines", "acl"], propios={"acl": {}}, conexiones=[], instrumentos=dict(ms=6, sens=dict(x=30, y=-15, temp=25)), fuentes={"acl": {"nexys_acl.vhd": va}, "pines": {q["xdc"]: xa}})
+        VA = [CIFRA[4], CIFRA[3], CIFRA[0xF], CIFRA[0xE], CIFRA[0xF], CIFRA[1], CIFRA[0xD], CIFRA[0xA]]
+        r = corre(f"{q['nombre']}: acelerómetro inclinado", pa); A = r["protocolo"].get("ACL") or {}
+        assert r["ok"] and A.get("midiendo") == 1 and A.get("bytes", 0) > 20 and r["trazas"]["seg7"][-1][1:] == VA, (r["mensajes"], A, r["trazas"]["seg7"][-1:])
+        assert not any(m["nivel"] == "aviso" for m in r["mensajes"]), r["mensajes"]
+        r = corre(f"{q['nombre']}: acelerómetro sin modo medida", {**pa, "fuentes": {**pa["fuentes"], "acl": {"nexys_acl.vhd": va.replace('return x"02"', 'return x"00"')}}})
+        assert r["ok"] and r["trazas"]["seg7"][-1][1:7] == [CIFRA[0]] * 6 and any("modo medida" in m["texto"] for m in r["mensajes"]), (r["mensajes"], r["trazas"]["seg7"][-1:])
+        ja = q["pmod"]["JA"].split()
+        xp = re.sub(r"PACKAGE_PIN \w+ (IOSTANDARD LVCMOS33 \} \[get_ports \{ acl_(csn|mosi|miso|sclk) \}\])", lambda m: f"PACKAGE_PIN {ja[('csn', 'mosi', 'miso', 'sclk').index(m.group(2))]} {m.group(1)}", xa)
+        r = corre(f"{q['nombre']}: Pmod ACL2 en JA", {**pa, "fuentes": {**pa["fuentes"], "pines": {q["xdc"]: xp}}, "banco": dict(acl2="JA.1")}); A = r["protocolo"].get("ACL2") or {}
+        assert r["ok"] and "ACL" not in r["protocolo"] and A.get("midiendo") == 1 and r["trazas"]["seg7"][-1][1:] == VA, (r["mensajes"], r["protocolo"], r["trazas"]["seg7"][-1:])
+        # pines bidireccionales y sensor de temperatura ADT7420 por I²C: SDA inout con pull-up; el display muestra la temperatura
+        vt = (EN / "nexys_temp.vhd").read_text(encoding="utf-8")
+        pt = dict(placa=ident, bloques=["pines", "temp"], propios={"temp": {}}, conexiones=[], instrumentos=dict(ms=6, sens=dict(temp=25)),
+                  fuentes={"temp": {"nexys_temp.vhd": vt}, "pines": {q["xdc"]: (EN / f"{ident}_temp.xdc").read_text(encoding="utf-8")}})
+        N_, MEN = 0, 0x40
+        for tc, esp in ((25, [CIFRA[0xC], CIFRA[0], CIFRA[5] | 0x80, CIFRA[2], N_]), (36.6, [CIFRA[0xC], CIFRA[6], CIFRA[6] | 0x80, CIFRA[3], N_]), (-5.3, [CIFRA[0xC], CIFRA[3], CIFRA[5] | 0x80, N_, MEN])):
+            r = corre(f"{q['nombre']}: temperatura {tc} °C por I²C", {**pt, "instrumentos": dict(ms=6, sens=dict(temp=tc))}); A = r["protocolo"].get("ADT") or {}
+            assert r["ok"] and A.get("lecturas", 0) >= 2 and A.get("nack") == 0 and r["trazas"]["seg7"][-1][1:6] == esp, (r["mensajes"], A, r["trazas"]["seg7"][-1:])
+            assert not any(m["nivel"] in ("aviso", "error") for m in r["mensajes"]), r["mensajes"]
+        r = corre(f"{q['nombre']}: I²C a la dirección 0x48", {**pt, "fuentes": {**pt["fuentes"], "temp": {"nexys_temp.vhd": vt.replace('x"96", x"00", x"00", x"97"', 'x"90", x"00", x"00", x"91"')}}})
+        assert r["ok"] and any("0x48" in m["texto"] and "0x4B" in m["texto"] for m in r["mensajes"]) and r["trazas"]["seg7"][-1][1:4] == [0x50, 0x50, CIFRA[0xE]], (r["mensajes"], r["trazas"]["seg7"][-1:])
+        r = corre(f"{q['nombre']}: SDA declarado out", {**pt, "instrumentos": dict(ms=1), "fuentes": {**pt["fuentes"], "temp": {"nexys_temp.vhd": vt.replace("tmp_sda : inout", "tmp_sda : out  ")}}})
+        assert any("Decláralo inout" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+        # audio: tono por PWM tras el filtro de la placa y el micrófono (oye el generador CH1: seno de 1 kHz, 2,4 Vpp) directo al altavoz
+        def onda(r, desde=1e-3):
+            A = r["trazas"]["audio"]; v = A["v"][int(desde * 48000):]; m = sum(v) / len(v)
+            cruces = [i for i in range(1, len(v)) if v[i - 1] < m <= v[i]]
+            return (len(cruces) - 1) / ((cruces[-1] - cruces[0]) / 48000) if len(cruces) > 2 else 0, max(v) - m, min(v) - m
+        pu = dict(placa=ident, bloques=["pines", "audio"], propios={"audio": {}}, conexiones=[], instrumentos=dict(ms=8, sw=0),
+                  fuentes={"audio": {"nexys_audio.vhd": (EN / "nexys_audio.vhd").read_text(encoding="utf-8")}, "pines": {q["xdc"]: (EN / f"{ident}_audio.xdc").read_text(encoding="utf-8")}})
+        for sw, fe, am in ((0, 1000, 1.55), (2, 440, 1.55), (1, 1000, 1.2)):
+            r = corre(f"{q['nombre']}: audio con SW = {sw}", {**pu, "instrumentos": dict(ms=8, sw=sw)}); f_, hi, lo = onda(r)
+            assert r["ok"] and abs(f_ - fe) < fe * 0.03 and abs(hi - am) < 0.2 and abs(-lo - am) < 0.2, (r["mensajes"], f_, hi, lo, r["protocolo"].get("AUDIO"), r["protocolo"].get("MIC"))
+            assert not any(m["nivel"] in ("aviso", "error") for m in r["mensajes"]), r["mensajes"]
+        r = corre(f"{q['nombre']}: micrófono con el generador apagado", {**pu, "instrumentos": dict(ms=4, sw=1, gen=[{"out": False}, {"out": False}])})
+        v = r["trazas"]["audio"]["v"][48:]
+        assert r["ok"] and max(v) - min(v) < 0.2 and any("no oye nada" in m["texto"] for m in r["mensajes"]), (r["mensajes"], max(v), min(v))
+        r = corre(f"{q['nombre']}: audio con AUD_SD a 0", {**pu, "instrumentos": dict(ms=2, sw=0), "fuentes": {**pu["fuentes"], "audio": {"nexys_audio.vhd": pu["fuentes"]["audio"]["nexys_audio.vhd"].replace("aud_sd <= '1';", "aud_sd <= '0';")}}})
+        assert r["ok"] and max(r["trazas"]["audio"]["v"]) == 0 and any("amplificador está apagado" in m["texto"] for m in r["mensajes"]), r["mensajes"]
         r = corre(f"{q['nombre']}: con el procesador", {**pn, "bloques": ["ps7", "pines", "demo"]})
         assert not r["ok"] and any("no tiene procesador" in m["texto"] for m in r["mensajes"]), r["mensajes"]
     import sesion
@@ -272,6 +314,23 @@ if __name__ == "__main__":
     assert r["uart"] == "eco" and r["trazas"]["leds"][-1][1] & 0xFFFF == 0x0F0F and r["trazas"]["seg7"][-1][1] in (CIFRA[4], CIFRA[5]), (r["uart"], r["trazas"]["leds"][-1:], r["trazas"]["seg7"][-1:])
     sesion.para()
     print("    Nexys 4 y Nexys 4 DDR: display, LEDs, CPU_RESET, eco por UART (también en sesión continua) y aviso de baudios")
+    # HDMI en la Zybo: Clocking Wizard y rgb2dvi como IP del catálogo; el monitor lee las entradas del rgb2dvi
+    EH = motor.AQUI / "soluciones" / "ejemplos" / "hdmi"; vh = (EH / "zybo_hdmi.vhd").read_text(encoding="utf-8"); xh = (EH / "zybo_hdmi.xdc").read_text(encoding="utf-8")
+    ph = dict(placa="zybo", bloques=["pines", "hdmi"], propios={"hdmi": {}}, conexiones=[], instrumentos=dict(ms=36), fuentes={"hdmi": {"zybo_hdmi.vhd": vh}, "pines": {"zybo.xdc": xh}})
+    r = corre("Zybo: barras por HDMI", ph); T = r["trazas"]; H = r["protocolo"]["HDMI"]
+    assert r["ok"] and H["pixel_mhz"] == 25 and (H["pixeles_linea"], H["visibles"], H["lineas"], H["lineas_visibles"]) == (800, 640, 525, 480) and T["vga"], (r["mensajes"], H)
+    assert not any(m["nivel"] == "aviso" for m in r["mensajes"]), r["mensajes"]
+    im = base64.b64decode(T["vga"][-1][1].split(",", 1)[1]); i, dat = 8, b""
+    while i < len(im):
+        n = int.from_bytes(im[i:i + 4], "big"); dat += im[i + 8:i + 8 + n] if im[i + 4:i + 8] == b"IDAT" else b""; i += 12 + n
+    raw = zlib.decompress(dat); px = lambda x, y: tuple(raw[y * 1921 + 1 + x * 3:y * 1921 + 4 + x * 3])
+    assert [px(40 + 80 * k, 240) for k in range(8)] == [(255, 255, 255), (255, 255, 0), (0, 255, 255), (0, 255, 0), (255, 0, 255), (255, 0, 0), (0, 0, 255), (0, 0, 0)]
+    # errores típicos: PixelClk al reloj de la placa (125 MHz) y el HDMI sin pines
+    r = corre("Zybo: HDMI con PixelClk a 125 MHz", {**ph, "instrumentos": dict(ms=2), "fuentes": {**ph["fuentes"], "hdmi": {"zybo_hdmi.vhd": vh.replace("PixelClk => pclk", "PixelClk => clk")}}})
+    assert r["ok"] and any("125,00 MHz" in m["texto"] and "Clocking Wizard" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+    r = corre("Zybo: HDMI sin pines", {**ph, "instrumentos": dict(ms=1), "fuentes": {**ph["fuentes"], "pines": {"zybo.xdc": "\n".join(l for l in xh.splitlines() if "hdmi" not in l)}}})
+    assert not r["ok"] and any("hdmi_tx" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+    print("    HDMI: 25 MHz, 800 x 525, barras correctas; avisos de PixelClk y pines")
     ej = cat["ejemplos"]["hb5"]["proyecto"]; ph = dict(bloques=ej["bloques"], propios={"mot": {}}, fuentes=ej["fuentes"], conexiones=[], banco=ej["banco"], instrumentos=ej["ins"])
     t = time.time(); r = corre("ejemplo del HB5", ph); dt = time.time() - t; s = r["trazas"]["senales"]; mt = r["trazas"]["motor"]
     li = [s.index(f"led{i}") for i in range(8)]; v = sum((r["trazas"]["digital"][-1][1] >> k & 1) << i for i, k in enumerate(li))

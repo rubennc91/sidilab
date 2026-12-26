@@ -1,5 +1,5 @@
 /* Prácticas y retos: lista los enunciados de app/enunciados (Markdown), los muestra y corrige sus cuestionarios.
-   Formato del Markdown y de los cuestionarios: ver app/enunciados/00-plantilla.md. */
+   Formato del Markdown y de los cuestionarios: ver app/enunciados/README.md. */
 function crearPracticas(op={}){
  const $=id=>document.getElementById(id),dlg=$('d-pra'),lista=$('pra-lista'),art=$('pra-art');
  const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));

@@ -255,6 +255,21 @@
       "B17",
       "B18",
       "A18"
-    ]
+    ],
+    "acl_miso": "E15",
+    "acl_mosi": "F14",
+    "acl_sclk": "F15",
+    "acl_csn": "D15",
+    "acl_int1": "B13",
+    "acl_int2": "C16",
+    "tmp_scl": "C14",
+    "tmp_sda": "C15",
+    "tmp_int": "D13",
+    "tmp_ct": "B14",
+    "mic_clk": "J5",
+    "mic_data": "H5",
+    "mic_lrsel": "F5",
+    "aud_pwm": "A11",
+    "aud_sd": "D12"
   }
 }

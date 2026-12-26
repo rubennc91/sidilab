@@ -32,6 +32,7 @@ SiDiLab funciona en tu equipo: tu código y tus proyectos no salen de él. Solo 
 ## Cómo está hecho
 
 - `app/`: la aplicación. `motor.py` genera y simula los diseños (GHDL y Verilator para la PL, GCC ARM y Renode para la PS), `servidor.py` sirve la interfaz web (`app/web/`) solo a la propia máquina.
+- `app/enunciados/`: las prácticas y guías en Markdown. Para escribir las tuyas, lee [la guía para el profesorado](app/enunciados/README.md): estructura de cada tipo de enunciado, cabecera, itinerarios y cuestionarios autocorregidos.
 - `Dockerfile`: la imagen de los alumnos (`ghcr.io/rubennc91/sidilab`).
 - `instalador/`: el instalador de Windows. `construye.py` exporta la imagen publicada como distribución WSL y la empaqueta con [Inno Setup](https://jrsoftware.org/isinfo.php) (`sidilab.iss`); `SiDiLab.cmd` es el lanzador y `app/windows/actualiza.py`, el actualizador.
 

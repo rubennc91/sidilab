@@ -39,8 +39,15 @@ PLACA_DEFECTO = os.environ.get("SIDILAB_PLACA", "zybo")
 # Otros elementos de la placa: nombre para los mensajes; los de NO_SIM aún no se simulan (fase N2)
 OTROS = {**{f"seg{c}": f"segmento {c} del display" for c in "ABCDEFG"}, "dp": "punto decimal del display", **{f"an{i}": f"ánodo AN{i} del display" for i in range(8)},
          "uart_rx": "UART RX (lo que envía el terminal por USB)", "uart_tx": "UART TX (lo que llega al terminal por USB)", "ps2_clk": "PS/2 CLK", "ps2_data": "PS/2 DATA",
-         "vga_hs": "VGA HS", "vga_vs": "VGA VS", "vga_r": "VGA rojo", "vga_g": "VGA verde", "vga_b": "VGA azul", "jxadc": "conector JXADC"}
-NO_SIM = {"jxadc": "el JXADC"}
+         "vga_hs": "VGA HS", "vga_vs": "VGA VS", "vga_r": "VGA rojo", "vga_g": "VGA verde", "vga_b": "VGA azul", "jxadc": "conector JXADC",
+         "hdmi_tx_clk_p": "HDMI TX reloj +", "hdmi_tx_clk_n": "HDMI TX reloj −", "hdmi_tx_p": "HDMI TX dato +", "hdmi_tx_n": "HDMI TX dato −",
+         "hdmi_tx_hpd": "HDMI TX HPD", "hdmi_tx_scl": "HDMI TX SCL", "hdmi_tx_sda": "HDMI TX SDA", "hdmi_tx_cec": "HDMI TX CEC",
+         "acl_miso": "acelerómetro MISO", "acl_mosi": "acelerómetro MOSI", "acl_sclk": "acelerómetro SCLK", "acl_csn": "acelerómetro CS",
+         "acl_int1": "acelerómetro INT1", "acl_int2": "acelerómetro INT2", "tmp_scl": "sensor de temperatura SCL", "tmp_sda": "sensor de temperatura SDA",
+         "tmp_int": "sensor de temperatura INT", "tmp_ct": "sensor de temperatura CT", "mic_clk": "micrófono CLK", "mic_data": "micrófono DATA",
+         "mic_lrsel": "micrófono LRSEL", "aud_pwm": "audio PWM", "aud_sd": "audio SD (apagado del amplificador)"}
+NO_SIM = {"jxadc": "el JXADC", **{k: "las salidas INT y CT del sensor de temperatura" for k in ("tmp_int", "tmp_ct")},
+          }
 VGA = [*(f"vga_{c}" for c in "rgb"), "vga_hs", "vga_vs"]
 SEG7 = [*(f"seg{c}" for c in "ABCDEFG"), "dp", *(f"an{i}" for i in range(8))]
 
@@ -96,6 +103,8 @@ PMODS = {
     # OLED: 128 x 32 con SSD1306 por SPI; VBATC y VDDC encienden con 0 el panel y la lógica
     # HB5: puente en H (DIR, EN) con un motor; SA y SB son los sensores Hall del motor, en cuadratura
     "hb5": dict(n="Pmod HB5", filas=1, pines=[("DIR", "in"), ("EN", "in"), ("SA", "out"), ("SB", "out")], ent=42),
+    # ACL2: acelerómetro ADXL362 por SPI (el mismo modelo que el de la Nexys 4); INT1 e INT2 avisan de que hay datos
+    "acl2": dict(n="Pmod ACL2", filas=2, pines=[("CS", "in"), ("MOSI", "in"), ("MISO", "out"), ("SCLK", "in"), ("INT2", "out"), ("INT1", "out"), ("NC", "nc"), ("NC", "nc")], ent=46),
     "oled": dict(n="Pmod OLED", filas=2, pines=[("CS", "in"), ("SDIN", "in"), ("NC", "nc"), ("SCLK", "in"), ("DC", "in"), ("RES", "in"), ("VBATC", "in"), ("VDDC", "in")]),
 }
 # Teclas del KYPD por filas (ROW1 a ROW4) y columnas (COL1 a COL4), como en el teclado de Digilent
@@ -231,7 +240,11 @@ def revisa(p):
     gi = en.get("giro")
     enc = dict(giro=(0.0, 0.0, 0) if not gi else (*ven(gi[:2], "giro del Pmod ENC"), int(_num(gi[2], -1000, 1000, "Pasos del giro del Pmod ENC"))),
                btn=ven(en.get("btn"), "BTN del Pmod ENC"), sw=int(_num(en.get("sw", 0), 0, 1, "Interruptor del Pmod ENC")))
-    return dict(rx=rx, teclado=sorted(teclado), salida=salida, cab=cab, btn=btn, rebotes=int(bool(ins.get("rebotes"))), pbtn=pbtn, kypd=kypd, enc=enc, psw=int(_num(ins.get("psw", 0), 0, 15, "Interruptores del Pmod SWT")), bloques=bloques, con=con, fuentes=fuentes, gen=gen, sw=int(_num(ins.get("sw", 0), 0, (1 << len(SW)) - 1, "Interruptores")),
+    # sensores del banco: inclinación de la placa (y del Pmod ACL2) en grados y temperatura en °C
+    se = ins.get("sens") or {}
+    mic = int(_num(ins.get("mic", 1), 0, 2, "Lo que oye el micrófono (0 nada, 1 CH1, 2 CH2)"))
+    sens = [_num(se.get("x", 0), -90, 90, "Inclinación X (grados)"), _num(se.get("y", 0), -90, 90, "Inclinación Y (grados)"), _num(se.get("temp", 25), -40, 125, "Temperatura (°C)")]
+    return dict(rx=rx, teclado=sorted(teclado), sens=sens, mic=mic, salida=salida, cab=cab, btn=btn, rebotes=int(bool(ins.get("rebotes"))), pbtn=pbtn, kypd=kypd, enc=enc, psw=int(_num(ins.get("psw", 0), 0, 15, "Interruptores del Pmod SWT")), bloques=bloques, con=con, fuentes=fuentes, gen=gen, sw=int(_num(ins.get("sw", 0), 0, (1 << len(SW)) - 1, "Interruptores")),
                 baudios=int(_num(ins.get("baudios", 115200), 300, 3_000_000, "Velocidad del terminal (baudios)")), placa=PLACA["id"],
                 ms=_num(ins.get("ms", 3), 0.1, MS_MAX, "Duración (ms)"), propios=propios, orden=[b for b in orden if b in propios],
                 fclk=int(round(fclk * 1e6)), rtl=rtl, D=None)
@@ -310,6 +323,8 @@ def diseno(p, res):
                 k += 1
             D["ext"][(q, x["nombre"].lower())] = f"{x['nombre']}_{k}"      # como «Make External» en Vivado
         else:
+            if "inout" in (pa["dir"], pb["dir"]):
+                err(f"{nom(a)} y {nom(b)}: un puerto inout solo puede ir a los pines de la FPGA (como el SDA de un bus I²C)."); continue
             if pa["ancho"] != pb["ancho"]:
                 err(f"{nom(a)} ({pa['ancho']} bits) y {nom(b)} ({pb['ancho']} bits) tienen anchos distintos."); continue
             D["fuente"][(bb, pb["nombre"].lower())] = ("red", ba, pa["nombre"].lower())
@@ -371,7 +386,7 @@ def digitales(ips, p=None):
                 continue
             x = next(y for y in D["ifz"][b]["puertos"] if y["nombre"].lower() == n)
             w, vec = x["ancho"], x["tipo"] != "std_logic"     # un std_logic_vector(0 downto 0) es btn[0] en el XDC, como en Vivado
-            ext += [(vec, f"{nombre}{k}" if vec else nombre, nombre, k, f"{nombre}[{k}]" if vec else nombre, x["dir"]) for k in range(w)]
+            ext += [(vec, f"{nombre}{k}" if vec else nombre, nombre + ("_v" if x["dir"] == "inout" else ""), k, f"{nombre}[{k}]" if vec else nombre, x["dir"]) for k in range(w)]
         s += [e[1:] for e in sorted(ext, key=lambda e: e[0])]
     for b, n in (D.get("irq") or []):
         s.append((f"irq_{b}_{n}", f"irq_{b}_{n}".lower(), 0, None, "out"))
@@ -425,6 +440,12 @@ def genera_vhdl(ips, p=None):
             vec = x["tipo"] != "std_logic"
             t = f"std_logic_vector({w - 1} downto 0)" if vec else "std_logic"
             conv = x["tipo"] if x["tipo"] in ("unsigned", "signed") else None
+            if x["dir"] == "inout":
+                if k in D["ext"]:
+                    puertos.append(f"{D['ext'][k]} : inout std_logic"); mapa.append(f"{n} => {D['ext'][k]}")
+                else:
+                    mapa.append(f"{n} => open")
+                continue
             if x["dir"] == "in":
                 f = D["fuente"].get(k)
                 if f in ("clk", "rst_n"):
@@ -492,7 +513,11 @@ def genera_cabecera(p, ips):
     r.append("#define DIGITALES() (0u" + "".join(f"|((unsigned)((t->{s}>>{b})&1)<<{k})" for k, (_, s, b, *_r) in enumerate(dig[:MAX_DIG])) + ")")
     r.append("static void ENTRADA(int k,int v){ switch(k){ " + " ".join(f"case {k}: t->{s}=(t->{s}&~(1ull<<{b}))|((uint64_t)v<<{b}); break;" for k, (_, s, b, po, d) in enumerate(dig) if d == "in") + " default: break; } }")
     r.append(f"static const int NDIG={min(len(dig), MAX_DIG)};")
-    r.append("static int LEE(int k){ switch(k){ " + " ".join(f"case {k}: return (int)((t->{s}>>{b})&1);" for k, (_, s, b, po, d) in enumerate(dig) if d == "out") + " default: return 0; } }")
+    r.append("static int LEE(int k){ switch(k){ " + " ".join(f"case {k}: return (int)((t->{s}>>{b})&1);" for k, (_, s, b, po, d) in enumerate(dig) if d in ("out", "inout")) + " default: return 0; } }")
+    # pines bidireccionales: <pin>_ext a 0 hace que el dispositivo externo tire de la línea; empiezan sueltos (pull-up)
+    bid = [(k, s[:-2] + "_ext") for k, (_, s, b, po, d) in enumerate(dig) if d == "inout"]
+    r.append("static void TIRA(int k,int v){ switch(k){ " + " ".join(f"case {k}: t->{e}=v; break;" for k, e in bid) + " default: break; } }")
+    r.append("#define BIDIR_INI() do{ " + " ".join(f"t->{e}=1;" for _, e in bid) + " }while(0)")
     sen = lambda i: f"{i}_irq" if isinstance(i, str) else f"irq_{i[0]}_{i[1]}".lower()
     r.append("#define IRQS(a) do{ " + " ".join(f"(a)->registerInterrupt(&t->{sen(i)},{n-61});" for i, n in irqs(p, ips).items()) + " }while(0)")
     return "\n".join(r) + "\n"
@@ -649,7 +674,7 @@ def rutas(p, ips, res):
         reloj(p, D, xdc, res)
     dig, ext = digitales(ips, p), externos(p, ips)
     propios_ext = set((D.get("ext") or {}).values())   # GHDL conserva las mayúsculas: CS_0
-    puertos = {d[3]: k for k, d in enumerate(dig) if d[3] and (d[1] in propios_ext or any(d[1].startswith(i + "_") for i in ext))}
+    puertos = {d[3]: k for k, d in enumerate(dig) if d[3] and (d[1] in propios_ext or (d[4] == "inout" and d[1][:-2] in propios_ext) or any(d[1].startswith(i + "_") for i in ext))}
     if len(dig) > MAX_DIG:
         res["mensajes"].append(dict(nivel="aviso" if PLACA["id"] == "zybo" else "info", origen="Simulación", texto=f"Hay {len(dig)} señales externas; el analizador lógico muestra las {MAX_DIG} primeras (las demás se simulan igual" + ("" if PLACA["id"] == "zybo" else ", y los LEDs, el display y el UART se ven en el banco") + ")."))
     if D.get("reloj"):
@@ -662,10 +687,12 @@ def rutas(p, ips, res):
     res["pines"] = {pk: dict(senal=dig[k][0], dir=dig[k][4]) for pk, k in idx.items()}
     ent = {k: 0 for k, d in enumerate(dig) if d[4] == "in"}
     # Entradas de la placa (los códigos los entiende entradas() en nativo/puente.cpp): 100+i SW, 120+i botón, 140+i botón
-    # activo a nivel bajo (CPU_RESET de la Nexys), 160 la línea RX del UART por USB, 161 y 162 el reloj y el dato del teclado PS/2
+    # activo a nivel bajo (CPU_RESET de la Nexys), 160 la línea RX del UART por USB, 161 y 162 el reloj y el dato del teclado PS/2,
+    # 163-165 MISO, INT1 e INT2 del acelerómetro, 166 el dato PDM del micrófono
     O = PLACA["otros"]
     for pk, cod in [*((pk, 100 + i) for i, pk in enumerate(SW)), *((b[0], (140 if "baja" in b[2:] else 120) + i) for i, b in enumerate(PLACA["btn"])),
-                    *([(O["uart_rx"], 160)] if "uart_rx" in O else []), *([(O["ps2_clk"], 161), (O["ps2_data"], 162)] if "ps2_clk" in O else [])]:
+                    *([(O["uart_rx"], 160)] if "uart_rx" in O else []), *([(O["ps2_clk"], 161), (O["ps2_data"], 162)] if "ps2_clk" in O else []),
+                    *([(O["acl_miso"], 163), (O["acl_int1"], 164), (O["acl_int2"], 165)] if "acl_miso" in O else []), *([(O["mic_data"], 166)] if "mic_data" in O else [])]:
         if pk in idx:
             if dig[idx[pk]][4] == "in":
                 ent[idx[pk]] = cod
@@ -675,13 +702,37 @@ def rutas(p, ips, res):
     def sale(pk):
         if pk not in idx:
             return -1
-        if dig[idx[pk]][4] != "out":
+        if dig[idx[pk]][4] not in ("out", "inout"):
             av(f"{dig[idx[pk]][3]} es una entrada y está asignada a {PINES[pk]}, que es una salida de la FPGA: no recibirá nada.")
             return -1
         return idx[pk]
     placa_dev = dict(led=[sale(pk) for pk in LED] if PLACA["id"] != "zybo" else [], seg=[sale(O[k]) if k in O else -1 for k in SEG7],
                      utx=sale(O["uart_tx"]) if "uart_tx" in O else -1,
                      vga=[sale(pk) for k in VGA for pk in (O[k] if isinstance(O[k], list) else [O[k]])] if all(k in O for k in VGA) else [-1] * 14)
+    # HDMI (Zybo): el monitor lee el rgb2dvi si su reloj TMDS (hdmi_tx_clk_p) sale por el conector
+    placa_dev["hdmi"] = int("hdmi_tx_clk_p" in O and sale(O["hdmi_tx_clk_p"]) >= 0)
+    placa_dev["acl"] = [sale(O[k]) for k in ("acl_csn", "acl_sclk", "acl_mosi")] if "acl_csn" in O else [-1] * 3
+    # sensor de temperatura (I²C): SCL lo da la FPGA (out o inout); SDA tiene que ser inout para que el sensor conteste
+    placa_dev["tmp"] = [-1, -1, -1]
+    if "tmp_sda" in O and O["tmp_sda"] in idx:
+        ks = idx[O["tmp_sda"]]
+        if dig[ks][4] == "inout":
+            placa_dev["tmp"] = [sale(O["tmp_scl"]) if O["tmp_scl"] in idx else -1, ks, ks]
+            if placa_dev["tmp"][0] < 0:
+                av("Sensor de temperatura: SDA está en el XDC pero SCL no; sin reloj el ADT7420 no contesta.")
+        else:
+            av(f"Sensor de temperatura: {dig[ks][3]} (SDA) es {'una salida' if dig[ks][4] == 'out' else 'una entrada'}; en I²C SDA es bidireccional y en colector abierto. "
+               f"Decláralo inout y manéjalo con '0' o 'Z': {dig[ks][3]} <= '0' when ... else 'Z';")
+    placa_dev["aud"] = [sale(O[k]) for k in ("aud_pwm", "aud_sd")] if "aud_pwm" in O else [-1, -1]
+    if placa_dev["aud"][0] < 0 <= placa_dev["aud"][1]:
+        av("Audio: la FPGA maneja AUD_SD pero no AUD_PWM; el altavoz no recibirá nada.")
+    placa_dev["mic"] = [sale(O[k]) for k in ("mic_clk", "mic_lrsel")] if "mic_clk" in O else [-1, -1]
+    if placa_dev["mic"][0] < 0 and "mic_data" in O and O["mic_data"] in idx:
+        av("Micrófono: la FPGA lee MIC_DATA pero no da el reloj (MIC_CLK); sin reloj el micrófono no envía nada.")
+    if max(placa_dev["acl"]) >= 0 and min(placa_dev["acl"]) < 0:
+        av("Acelerómetro: para hablar con el ADXL362 la FPGA tiene que manejar CS, SCLK y MOSI (asígnalos en " + XDC + ").")
+    if "hdmi_tx_clk_p" in O and not placa_dev["hdmi"] and any(re.search(r"\bcomponent\s+rgb2dvi", x, re.I) for fs in p["fuentes"].values() for x in fs.values()):
+        av(f"HDMI: hay un rgb2dvi, pero ninguna salida va a hdmi_tx_clk_p ({O['hdmi_tx_clk_p']}). Une TMDS_Clk_p, TMDS_Clk_n, TMDS_Data_p y TMDS_Data_n a los pines HDMI TX en {XDC}: sin ellos el monitor no recibe nada.")
     if any(k >= 0 for k in placa_dev["vga"][:12]) and min(placa_dev["vga"][12:]) < 0:
         av("VGA: hay colores asignados pero falta HSYNC o VSYNC. Sin los dos sincronismos el monitor no muestra nada.")
     if any(k >= 0 for k in placa_dev["seg"][:8]) and all(k < 0 for k in placa_dev["seg"][8:]):
@@ -728,7 +779,7 @@ def rutas(p, ips, res):
         for q, (nom, dr) in zip(nums, x["pines"]):
             pk = PMOD[jx][q]; k = idx.get(pk)
             if k is None:
-                if dr == "out" and nom != "MISO":   # el CLS no contesta: MISO puede quedar sin usar
+                if dr == "out" and nom not in ("MISO", "INT1", "INT2"):   # el CLS no contesta e INT1/INT2 del ACL2 son opcionales
                     av(f"{n}: {nom} no llega a ninguna entrada de la FPGA ({jx} pin {q}, {pk}).")
             elif dr == "in" and dig[k][4] == "in":
                 av(f"{n}: {nom} espera una señal, pero {dig[k][3]} es una entrada de la FPGA ({pk}).")
@@ -736,7 +787,7 @@ def rutas(p, ips, res):
                 av(f"{n}: {nom} y {dig[k][3]} son dos salidas unidas en {pk}: cortocircuito en la placa real.")
             elif dr == "in" and k >= MAX_DIG:
                 av(f"{n}: {dig[k][3]} queda fuera de las {MAX_DIG} señales que registra SiDiLab y no se verá; quita algún puerto externo que no uses.")
-            elif dr == "in" and d in ("kypd", "cls", "oled", "hb5"):
+            elif dr == "in" and d in ("kypd", "cls", "oled", "hb5", "acl2"):
                 dev.setdefault(d, {})[nom] = k
             elif dr == "out":
                 ent[k] = x["ent"] + [y for y, _ in x["pines"]].index(nom)
@@ -820,6 +871,34 @@ def drivers(p):
     return r
 
 
+def abre_inout(v, pines):
+    """Pines inout del Verilog de GHDL para Verilator: cada uno pasa a ser una red interna con pull-up en la que pueden tirar a 0
+    la FPGA (con 'Z' o '0', como en VHDL) y el dispositivo externo (<pin>_ext a 0). <pin>_v da el nivel de la línea.
+    GHDL une los puertos inout con cadenas de assign de un solo sentido y cables intermedios («oport»); con más de un nivel de
+    alias Verilator pierde la z, así que se quitan y cada instancia se une directamente a la red."""
+    def arregla(mod):
+        if not mod.startswith("module "):
+            return mod
+        cab = mod[:mod.index(");")]
+        inout = set(re.findall(r"inout\s+(?:\[[^\]]*\]\s*)?(\w+)", cab))
+        for x, y in re.findall(r"^\s*assign (\w+) = (\w+); // \(inout - port\)\s*$", mod, re.M):
+            mod = re.sub(r"^\s*assign " + x + r" = " + y + r"; // \(inout - port\)\s*\n", "", mod, flags=re.M)
+            mod = re.sub(r"^\s*wire (?:\[[^\]]*\]\s*)?" + x + r";\s*\n", "", mod, flags=re.M)
+            mod = re.sub(r"\b" + x + r"\b", y, mod)
+        for q in inout:
+            m = re.search(r"^\s*assign " + q + r" = (\w+);\s*\n", mod, re.M)
+            if m and re.search(r"\.\w+\(" + m.group(1) + r"\)", mod):
+                w = m.group(1); mod = mod.replace(m.group(0), "")
+                mod = re.sub(r"(\.\w+)\(" + w + r"\)", r"\1(" + q + ")", mod)
+        return mod
+    v = "".join(arregla(m) for m in re.split(r"(?=^module )", v, flags=re.M))
+    i = v.index("module sistema"); f = v.index(");", i); cab = v[i:f]; extra = ""
+    for q in pines:
+        cab = re.sub(r"inout\s+" + q + r"\b", f"input  {q}_ext,\n   output {q}_v", cab)
+        extra += f"\n  wire {q};\n  pullup ({q});\n  assign {q} = {q}_ext ? 1'bz : 1'b0;\n  assign {q}_v = {q};"
+    return v[:i] + cab + ");" + extra + v[f + 2:]
+
+
 def compila_pl(p, ips, res):
     vhd = {n: t for i in [*ips, *(p.get("D") or {}).get("ifz", {})] for n, t in p["fuentes"].get(i, {}).items() if not IPS.get(i, {}).get("cerrado")}
     for i in ips:
@@ -830,10 +909,11 @@ def compila_pl(p, ips, res):
                                     texto=f"Se declara el componente {nom}, pero no hay ningún fichero con su entidad. Si es una IP de Xilinx (clk_wiz, FIFO, BRAM...), SiDiLab aún no la simula; súbela en VHDL o quítala."))
     if any(m["nivel"] == "error" for m in res["mensajes"]):
         raise Fallo
-    sus = CO.sustitutos(vhd)
+    sus = CO.sustitutos(vhd, p["fclk"] / 1e6)
     # La ILA no se sustituye por una entidad vacía: GHDL la deja como caja negra (así conserva las señales que solo van a ella),
     # se sintetiza aparte un módulo sin lógica y Verilator deja leer sus sondas (public_flat_rd) para el analizador.
-    ila = {f: t for f, t in sus.items() if CO.ILA.match(re.search(r"entity (\w+) is", t)[1])}
+    # rgb2dvi (HDMI) igual: el monitor lee sus entradas (vid_pData, vid_pHSync, vid_pVSync, vid_pVDE y PixelClk).
+    ila = {f: t for f, t in sus.items() if CO.ILA.match(n := re.search(r"entity (\w+) is", t)[1]) or CO.RGB2DVI.match(n)}
     vhd.update({f: t for f, t in sus.items() if f not in ila})
     vhd["sistema.vhd"] = genera_vhdl(ips, p)
     cab = genera_cabecera(p, ips)
@@ -855,12 +935,15 @@ def compila_pl(p, ips, res):
     if rc == 0:
         s2, rc = _corre(["ghdl", "-m", *GHDL, "sistema"], d, 120); sal += s2
     # La ILA queda sin entidad a propósito (caja negra): sus avisos de «not bound» no le dicen nada al alumno
-    sin_ila = lambda ms: [m for m in ms if not (ila and re.search(r'ila\w*"? is not bound|^\(in default configuration', m["texto"], re.I))]
+    sin_ila = lambda ms: [m for m in ms if not (ila and re.search(r'(ila|rgb2dvi)\w*"? is not bound|^\(in default configuration', m["texto"], re.I))]
     msg = sin_ila(_mensajes(sal, "VHDL", d))
     if rc == 0:
         with open(d / "sistema.v", "wb") as f:
             q = subprocess.run(["ghdl", "synth", *GHDL, "--out=verilog", "sistema"], cwd=d, stdout=f, stderr=subprocess.PIPE, timeout=120)
         err = q.stderr.decode("utf-8", "replace"); rc = q.returncode; msg += sin_ila(_mensajes(err, "VHDL", d))
+        bid = [s[:-2] for _, s, _, _, dr in digitales(ips, p) if dr == "inout"]
+        if rc == 0 and bid:
+            (d / "sistema.v").write_text(abre_inout((d / "sistema.v").read_text(encoding="utf-8"), bid), encoding="utf-8")
         if rc and "GHDL Bug occurred" in err:
             # Fallo interno de GHDL, no del VHDL: se señala la última línea que estaba sintetizando
             m = re.findall(r"([A-Za-z]\w*\.vhdl?):(\d+):(\d+):", err)
@@ -876,7 +959,8 @@ def compila_pl(p, ips, res):
         shutil.rmtree(d, ignore_errors=True)
         raise Fallo
     (d / "generado.h").write_text(cab)
-    (d / "ila.vlt").write_text("`verilator_config\n" + "".join(f'public_flat_rd -module "{n}" -var "probe*"\n' for n in sorted({_nombre_ila(t) for t in ila.values()})))
+    (d / "ila.vlt").write_text("`verilator_config\n" + "".join(f'public_flat_rd -module "{n}" -var "{v}"\n' for n in sorted({_nombre_ila(t) for t in ila.values()})
+                                                                  for v in (("vid_p*", "PixelClk", "pixelclk") if CO.RGB2DVI.match(n) else ("probe*",))))
     il = RENODE / "plugins/IntegrationLibrary"
     # sistema.v es Verilog de GHDL: como Verilog-2005, para que una señal VHDL llamada ref, logic, bit o int no choque
     # con las palabras reservadas de SystemVerilog
@@ -942,7 +1026,7 @@ def _cabecera_ila(d, conexiones, res, hay):
     hallados = re.findall(r"\b(CData|SData|IData|QData|VlWide<\d+>)/\*(\d+):(\d+)\*/\s+(\w+__DOT__probe(\d+));", h)
     for tipo, hi, lo, var, n in sorted(hallados, key=lambda x: (x[3].split("__DOT__")[:-1], int(x[4]))):
         inst = var.split("__DOT__")[-2]
-        if not hay or (conexiones and not any(i == inst for i, _ in conexiones)):
+        if not hay or CO.RGB2DVI.match(inst) or (conexiones and not any(i == inst for i, _ in conexiones)):
             continue
         w = int(hi) - int(lo) + 1
         if tipo.startswith("VlWide"):
@@ -953,8 +1037,16 @@ def _cabecera_ila(d, conexiones, res, hay):
     if len(sondas) > 64:
         sondas, lee = sondas[:64], lee[:64]
         res["mensajes"].append(dict(nivel="aviso", origen="ILA", texto="Hay más de 64 sondas de ILA: el analizador muestra las 64 primeras."))
+    # HDMI: entradas del primer rgb2dvi, que lee el monitor
+    v = {}
+    for x in re.findall(r"\b(?:CData|SData|IData|QData)/\*\d+:\d+\*/\s+(\w+__DOT__(vid_pdata|vid_phsync|vid_pvsync|vid_pvde|pixelclk));", h, re.I):
+        if x[1].lower() not in v and (not v or x[0].split("__DOT__")[:-1] == next(iter(v.values())).split("__DOT__")[:-1]):
+            v[x[1].lower()] = x[0]
+    hd = len(v) == 5
+    hdmi = (f"#define HAY_HDMI 1\nstatic inline void HDMI_V(Vsistema* t, uint32_t& dat, bool& hs, bool& vs, bool& de, bool& ck) {{\n"
+            f"  dat = t->rootp->{v['vid_pdata']}; hs = t->rootp->{v['vid_phsync']}; vs = t->rootp->{v['vid_pvsync']}; de = t->rootp->{v['vid_pvde']}; ck = t->rootp->{v['pixelclk']};\n}}\n") if hd else "#define HAY_HDMI 0\n"
     (d / "ila.h").write_text("// Lo genera motor.py: sondas de la ILA que el puente vuelca en ila.csv\n#include \"Vsistema___024root.h\"\n"
-                             f"#define NILA {len(sondas)}\nstatic inline uint64_t ILA_V(Vsistema* t, int k) {{\n  switch (k) {{\n" + "\n".join(lee) + "\n  }\n  (void)t; return 0;\n}\n")
+                             f"#define NILA {len(sondas)}\nstatic inline uint64_t ILA_V(Vsistema* t, int k) {{\n  switch (k) {{\n" + "\n".join(lee) + "\n  }\n  (void)t; return 0;\n}\n" + hdmi)
     (d / "ila.json").write_text(json.dumps(sondas))
 
 
@@ -1025,7 +1117,9 @@ def prepara(p, ips, so, elf, d, ruta, final):
         *(pin("ad1", n) for n in ("CS", "SCLK")), *(pin("da2", n) for n in ("SYNC", "SCLK", "DINA", "DINB")), len(ent), *(x for kv in ent.items() for x in kv),
         p["psw"], *(x for b in p["pbtn"] for x in b), *(pin("kypd", f"COL{i}") for i in (1, 2, 3, 4)), *(x for b in p["kypd"] for x in b),
         *p["enc"]["giro"], *p["enc"]["btn"], p["enc"]["sw"], *(pin("cls", n) for n in ("SS", "MOSI", "SCK")), *(pin("oled", n) for n in ("CS", "SDIN", "SCLK", "DC", "RES", "VBATC", "VDDC")), *(pin("hb5", n) for n in ("DIR", "EN")), p.get("rebotes", 0),
-        p["baudios"], len(p["btn"]), *(x for b in p["btn"] for x in b), len(dev["_placa"]["led"]), *dev["_placa"]["led"], *dev["_placa"]["seg"], dev["_placa"]["utx"], *dev["_placa"]["vga"]])))
+        p["baudios"], len(p["btn"]), *(x for b in p["btn"] for x in b), len(dev["_placa"]["led"]), *dev["_placa"]["led"], *dev["_placa"]["seg"], dev["_placa"]["utx"], *dev["_placa"]["vga"], dev["_placa"]["hdmi"],
+        *dev["_placa"]["acl"], *(pin("acl2", n) for n in ("CS", "SCLK", "MOSI")), *p["sens"], *dev["_placa"]["aud"], *dev["_placa"]["mic"],
+        (p["mic"] - 1) if p["mic"] and p["salida"][p["mic"] - 1] else -1, *dev["_placa"]["tmp"]])))
     n = max(1, len(irqs(p, ips)))
     gic = ("0 -> gic@29" if n == 1 else f"[0-{n-1}] -> gic@[29-{28+n}]")
     fin = max([b for b, _ in mapa_axi(p, ips)] + [BASE_AXI + 0x20000]) + 0x10000 - BASE_AXI   # hasta el último IP
@@ -1073,6 +1167,53 @@ def protocolo(txt, ips, dev, res, sm, antes=None):
     """Tramas de los Pmod. antes: lo acumulado hasta el tramo anterior (sesión), para avisar solo de lo nuevo."""
     for l in txt.splitlines():
         x = l.split(",")
+        if x[0] == "ADT" and len(x) == 10:
+            st, sp, by, nk, le, mala, ra = map(int, x[1:8]); f = float(x[8]); a = (antes or {}).get("ADT", {})
+            res["protocolo"]["ADT"] = dict(starts=st, stops=sp, bytes=by, nack=nk, lecturas=le, fscl=f, rapidas=ra)
+            if not a and st == 0:
+                sm("aviso", "Sensor de temperatura: no ha recibido ninguna condición de START (SDA baja con SCL a 1). Comprueba SCL y SDA, y que SDA se suelta con 'Z'.")
+            if nk > a.get("nack", 0):
+                sm("aviso", f"Sensor de temperatura: no ha contestado (NACK) a la dirección 0x{mala:02X}. La suya es 0x4B: el primer byte es 0x96 para escribir y 0x97 para leer.")
+            if ra > a.get("rapidas", 0):
+                sm("aviso", f"Sensor de temperatura: SCL llega a {f / 1e3:.0f} kHz y el ADT7420 admite hasta 400 kHz.")
+            continue
+        if x[0] == "AUDIO" and len(x) == 7:
+            n_, on, tot, fl = map(int, x[1:5]); vmin, vmax = float(x[5]), float(x[6]); a = (antes or {}).get("AUDIO", {})
+            res["protocolo"]["AUDIO"] = dict(muestras=n_, encendido=round(on / tot, 3) if tot else 0, flancos=fl, vmin=vmin, vmax=vmax)
+            if not a and tot:
+                if fl == 0:
+                    sm("aviso", "Audio: AUD_PWM no cambia en toda la simulación; el altavoz no suena. Genera un PWM (cientos de kHz) cuyo ciclo de trabajo siga la forma de onda.")
+                elif on == 0:
+                    sm("aviso", "Audio: AUD_SD está a 0 y el amplificador está apagado. Ponlo a 1 para oír el altavoz.")
+            continue
+        if x[0] == "MIC" and len(x) == 5:
+            fl, fmin, fmax, src = int(x[1]), float(x[2]), float(x[3]), int(x[4]); a = (antes or {}).get("MIC", {})
+            res["protocolo"]["MIC"] = dict(flancos=fl, fmin=fmin, fmax=fmax, oye=src + 1)
+            if not a:
+                if fl == 0:
+                    sm("aviso", "Micrófono: MIC_CLK no cambia; sin reloj el micrófono no da datos. Usa un reloj de 1 a 3,3 MHz.")
+                elif fmax > 3.3e6 * 1.02 or (fl > 4 and fmin < 1e6 * 0.98):
+                    sm("aviso", f"Micrófono: MIC_CLK va de {f'{fmin / 1e6:.2f}'.replace('.', ',')} a {f'{fmax / 1e6:.2f}'.replace('.', ',')} MHz y el ADMP421 necesita de 1 a 3,3 MHz.")
+                if src < 0:
+                    sm("info", "Micrófono: no oye nada (el generador elegido está apagado o no hay ninguno elegido en el altavoz del banco).")
+            continue
+        if x[0] == "ACL" and len(x) == 11:
+            n_, (by, co, ra, sm_, ras, mm, lid, mi), f = x[1], map(int, x[2:5] + x[6:11]), float(x[5])
+            nom = "Acelerómetro (ADXL362)" if n_ == "ACL" else "Pmod ACL2"
+            a = (antes or {}).get(n_, {}); res["protocolo"][n_] = dict(bytes=by, cortos=co, fsclk=f, rapidas=ra, sin_medir=sm_, raras=ras, modo=mm, midiendo=mi)
+            if by == 0 and not a:
+                sm("aviso", f"{nom}: no ha recibido ningún byte. Comprueba CS (a 0 durante la trama), SCLK y MOSI.")
+            if co > a.get("cortos", 0):
+                sm("aviso", f"{nom}: {co - a.get('cortos', 0)} bytes cortados: CS subió antes de los 8 flancos de SCLK.")
+            if ra > a.get("rapidas", 0):
+                sm("aviso", f"{nom}: SCLK llega a {f'{f / 1e6:.1f}'.replace('.', ',')} MHz; el máximo del ADXL362 es 8 MHz (mejor de 1 a 5).")
+            if mm > a.get("modo", 0):
+                sm("aviso", f"{nom}: SCLK estaba a 1 al bajar CS. El ADXL362 usa el modo 0 de SPI: SCLK en reposo a 0.")
+            if ras > a.get("raras", 0):
+                sm("aviso", f"{nom}: ha recibido {ras - a.get('raras', 0)} órdenes desconocidas. El primer byte es 0x0A (escribir), 0x0B (leer) o 0x0D (FIFO).")
+            if sm_ > a.get("sin_medir", 0):
+                sm("aviso", f"{nom}: se han leído los datos sin activar el modo medida, así que valen 0. Escribe 0x02 en POWER_CTL (0x2D): 0x0A 0x2D 0x02.")
+            continue
         if x[0] == "HB5X" and len(x) == 2:
             n_ = int(x[1]); a = (antes or {}).get("HB5", {})
             res["protocolo"]["HB5"] = dict(dir_en=n_)
@@ -1093,13 +1234,36 @@ def protocolo(txt, ips, dev, res, sm, antes=None):
                 sm("aviso", "VGA: el monitor no ha recibido ninguna imagen completa. Cada imagen tarda 16,7 ms y la primera empieza tras el primer VSYNC: simula al menos 35 ms." if hper else "VGA: no llega HSYNC (no cambia). Comprueba el contador horizontal y el pin de vga_hs en el XDC.")
             if not a:
                 if hper and not 0.98 < hper / fc / 31.778e-6 < 1.02:
-                    sm("aviso", f"VGA: cada línea dura {hper / fc * 1e6:.2f} µs y en 640 × 480 a 60 Hz son 31,78 µs (800 píxeles de unos 40 ns). Revisa el divisor del reloj de píxel y los contadores.")
+                    sm("aviso", f"VGA: cada línea dura {f'{hper / fc * 1e6:.2f}'.replace('.', ',')} µs y en 640 × 480 a 60 Hz son 31,78 µs (800 píxeles de unos 40 ns). Revisa el divisor del reloj de píxel y los contadores.")
                 if vper and not 520 <= vper <= 530:
                     sm("aviso", f"VGA: cada imagen tiene {vper} líneas y en 640 × 480 a 60 Hz son 525 (480 visibles, 10 + 2 + 33 de sincronismo y pórticos).")
                 if hpul and hper and not 0.08 < hpul / hper < 0.16:
-                    sm("aviso", f"VGA: el pulso de HSYNC dura {hpul / fc * 1e6:.2f} µs y deberían ser 3,81 µs (96 píxeles). ¿Está invertida la polaridad?")
+                    sm("aviso", f"VGA: el pulso de HSYNC dura {f'{hpul / fc * 1e6:.2f}'.replace('.', ',')} µs y deberían ser 3,81 µs (96 píxeles). ¿Está invertida la polaridad?")
                 if hinv or vinv:
                     sm("info", "VGA: " + " y ".join(n for n, s in (("HSYNC", hinv), ("VSYNC", vinv)) if s) + " va con el pulso a 1; en 640 × 480 a 60 Hz los dos pulsos son a 0. Muchos monitores lo aceptan igual.")
+            continue
+        if x[0] == "HDMI" and len(x) == 8:
+            fr, per, htot, hact, vtot, vact, vde = map(int, x[1:]); a = (antes or {}).get("HDMI", {})
+            fc = float((res.get("trazas") or {}).get("fclk") or 125e6); fpx = fc / per if per else 0
+            res["protocolo"]["HDMI"] = dict(fotogramas=fr, pixel_mhz=round(fpx / 1e6, 2), pixeles_linea=htot, visibles=hact, lineas=vtot, lineas_visibles=vact)
+            if not a:
+                if not per:
+                    sm("aviso", "HDMI: PixelClk del rgb2dvi no cambia. Únelo al reloj de píxel (clk_out1 del Clocking Wizard, 25 MHz).")
+                elif not vde:
+                    sm("aviso", "HDMI: vid_pVDE nunca vale 1, así que el monitor no recibe ningún píxel. Ponlo a 1 en la zona visible (640 × 480).")
+                else:
+                    if not 0.98 < fpx / 25.175e6 < 1.02 and not 0.98 < fpx / 25e6 < 1.02:
+                        sm("aviso", "HDMI: el reloj de píxel va a " + f"{fpx / 1e6:.2f}".replace(".", ",") + f" MHz y en 640 × 480 a 60 Hz son 25,175 MHz (vale 25). " + ("Es el reloj de la placa: usa clk_out1 del Clocking Wizard." if fpx > 100e6 else "Revisa el Clocking Wizard."))
+                    if hact and hact != 640:
+                        sm("aviso", f"HDMI: cada línea tiene {hact} píxeles visibles (vid_pVDE a 1) y deberían ser 640.")
+                    if vact and vact != 480:
+                        sm("aviso", f"HDMI: cada imagen tiene {vact} líneas visibles y deberían ser 480.")
+                    if htot and not 790 <= htot <= 810:
+                        sm("aviso", f"HDMI: cada línea dura {htot} píxeles y en 640 × 480 a 60 Hz son 800 (640 visibles, 16 + 96 + 48 de pórticos y sincronismo).")
+                    if vtot and not 520 <= vtot <= 530:
+                        sm("aviso", f"HDMI: cada imagen tiene {vtot} líneas y en 640 × 480 a 60 Hz son 525.")
+                    if not fr:
+                        sm("aviso", "HDMI: el monitor no ha recibido ninguna imagen completa: cada una tarda 16,7 ms, simula al menos 35 ms.")
             continue
         if x[0] == "OLEDX" and len(x) == 4 and "OLED" in res["protocolo"]:
             sv, mo, ns = map(int, x[1:]); a = (antes or {}).get("OLED", {})
@@ -1171,25 +1335,36 @@ def ejecuta(p, ips, so, elf, d, res, ruta):
     res["trazas"]["leds"] = serie_trazas(lee("leds.csv").splitlines(), 0, n=1)[0]
     res["trazas"]["seg7"] = serie_trazas(lee("seg7.csv").splitlines(), 0, n=8)[0]
     res["trazas"]["vga"] = vga_trazas(d, lee("vga.csv").splitlines(), 0)
+    res["trazas"]["audio"] = audio_trazas(lee("audio.csv").splitlines(), 0)
     res["trazas"].update(depura_trazas(lee("ila.csv").splitlines(), lee("axi.csv").splitlines(), lee_ila(so), sm)[0])
 
 
 def png(rgb12, w=640, h=480):
-    """Fotograma de 12 bits (0x0RGB, 2 bytes por píxel) a PNG en base64, sin bibliotecas externas."""
+    """Fotograma de 24 bits (3 bytes por píxel, R G B) a PNG en base64, sin bibliotecas externas."""
     import base64, struct, zlib
-    a = memoryview(rgb12).cast("H")
-    tab = bytes(range(0, 256, 17))
     filas = bytearray()
     for y in range(h):
-        filas.append(0)
-        for v in a[y * w:(y + 1) * w]:
-            filas += bytes((tab[v >> 8 & 15], tab[v >> 4 & 15], tab[v & 15]))
+        filas.append(0); filas += rgb12[y * w * 3:(y + 1) * w * 3]
     trozo = lambda k, x: struct.pack(">I", len(x)) + k + x + struct.pack(">I", zlib.crc32(k + x) & 0xFFFFFFFF)
     return "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + trozo(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
                                                          + trozo(b"IDAT", zlib.compress(bytes(filas), 6)) + trozo(b"IEND", b"")).decode()
 
 
 MAX_VGA = 12
+
+
+def audio_trazas(lineas, c0, c1=None):
+    """Salida del filtro de audio a 48 kHz: {c0: primer ciclo, dc: ciclos por muestra, v: [voltios]}, o None."""
+    c, v = [], []
+    for l in lineas:
+        x = l.split(",")
+        if len(x) == 2 and x[0].isdigit() and x[1]:
+            k = int(x[0])
+            if k >= c0 and (c1 is None or k < c1):
+                c.append(k); v.append(round(float(x[1]), 3))
+    if not c:
+        return None
+    return dict(c0=c[0], dc=(c[-1] - c[0]) / (len(c) - 1) if len(c) > 1 else 0, v=v[:480000])
 
 
 def vga_trazas(d, lineas, c0, c1=None):
@@ -1449,5 +1624,38 @@ def _catalogo(profesor):
                                                 fuentes={"vga": {"nexys_vga.vhd": lee("soluciones/ejemplos/nexys", "nexys_vga.vhd")}, "pines": {q["xdc"]: lee("soluciones/ejemplos/nexys", i + "_vga.xdc")}},
                                                 banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1=None, m1=None, s2=None, m2=None),
                                                 teclado=[[2, "1c"], [3, "f01c"]], ins=dict(ms=36, sw=0, psw=0, btn=[None] * len(q["btn"]))))
+            PA = [["clk", "in", 1], ["acl_csn", "out", 1], ["acl_sclk", "out", 1], ["acl_mosi", "out", 1], ["acl_miso", "in", 1], ["seg", "out", 7], ["dp", "out", 1], ["an", "out", 8]]
+            ej[i + "_acl"] = dict(titulo=f"Acelerómetro ({nom})", placa=i,
+                                  texto="El ADXL362 de la placa por SPI a 1 MHz: activa el modo medida y muestra en el display el identificador (AD) y los ejes X, Y y Z (8 bits, 16 mg por unidad). Inclina la placa con el panel de sensores y vuelve a simular.",
+                                  proyecto=dict(placa=i, bloques=["pines", "acl"], conexiones=[], mesa=[],
+                                                propios={"acl": dict(top="nexys_acl", axi=False, puertos=PA)},
+                                                fuentes={"acl": {"nexys_acl.vhd": lee("soluciones/ejemplos/nexys", "nexys_acl.vhd")}, "pines": {q["xdc"]: lee("soluciones/ejemplos/nexys", i + "_acl.xdc")}},
+                                                banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1=None, m1=None, s2=None, m2=None),
+                                                ins=dict(ms=6, sw=0, psw=0, btn=[None] * len(q["btn"]), sens=dict(x=30, y=-15, temp=25))))
+            PT = [["clk", "in", 1], ["tmp_scl", "out", 1], ["tmp_sda", "inout", 1], ["seg", "out", 7], ["dp", "out", 1], ["an", "out", 8]]
+            ej[i + "_temp"] = dict(titulo=f"Sensor de temperatura ({nom})", placa=i,
+                                   texto="El ADT7420 de la placa por I²C (dirección 0x4B, unos 400 kHz): un maestro sencillo lee la temperatura y la muestra en el display con una décima. SDA es inout y se maneja con '0' o 'Z'. Cambia la temperatura en el panel de sensores y vuelve a simular.",
+                                   proyecto=dict(placa=i, bloques=["pines", "temp"], conexiones=[], mesa=[],
+                                                 propios={"temp": dict(top="nexys_temp", axi=False, puertos=PT)},
+                                                 fuentes={"temp": {"nexys_temp.vhd": lee("soluciones/ejemplos/nexys", "nexys_temp.vhd")}, "pines": {q["xdc"]: lee("soluciones/ejemplos/nexys", i + "_temp.xdc")}},
+                                                 banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1=None, m1=None, s2=None, m2=None),
+                                                 ins=dict(ms=6, sw=0, psw=0, btn=[None] * len(q["btn"]), sens=dict(x=0, y=0, temp=25))))
+            PU = [["clk", "in", 1], ["sw", "in", 2], ["aud_pwm", "out", 1], ["aud_sd", "out", 1], ["mic_clk", "out", 1], ["mic_data", "in", 1], ["mic_lrsel", "out", 1], ["led", "out", 2]]
+            ej[i + "_audio"] = dict(titulo=f"Audio y micrófono ({nom})", placa=i,
+                                    texto="SW0 abajo: un tono senoidal por PWM (SW1 abajo 1 kHz, arriba 440 Hz). SW0 arriba: lo que oye el micrófono va directo al altavoz (el micrófono oye el generador CH1). Simula 10 ms, toca el altavoz para escucharlo y mide la salida con el osciloscopio en el punto AUDIO de la placa.",
+                                    proyecto=dict(placa=i, bloques=["pines", "audio"], conexiones=[], mesa=[],
+                                                  propios={"audio": dict(top="nexys_audio", axi=False, puertos=PU)},
+                                                  fuentes={"audio": {"nexys_audio.vhd": lee("soluciones/ejemplos/nexys", "nexys_audio.vhd")}, "pines": {q["xdc"]: lee("soluciones/ejemplos/nexys", i + "_audio.xdc")}},
+                                                  banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1="TP.AUD", m1=None, s2=None, m2=None),
+                                                  ins=dict(ms=10, sw=0, psw=0, btn=[None] * len(q["btn"]), mic=1)))
+        # Zybo: HDMI con el Clocking Wizard y el rgb2dvi de Digilent (proyecto solo de PL)
+        PH = [["clk", "in", 1], ["hdmi_tx_clk_p", "out", 1], ["hdmi_tx_clk_n", "out", 1], ["hdmi_tx_p", "out", 3], ["hdmi_tx_n", "out", 3]]
+        ej["zybo_hdmi"] = dict(titulo="Barras por HDMI (Zybo)", placa="zybo",
+                               texto="Proyecto solo de PL: barras de color en el monitor HDMI (640 × 480 a 60 Hz) con dos IP, como en Vivado: el Clocking Wizard (clk_wiz_0, 25 MHz en clk_out1) y el rgb2dvi de Digilent (rgb2dvi_0). Simula 36 ms y toca el monitor de la pared.",
+                               proyecto=dict(placa="zybo", bloques=["pines", "hdmi"], conexiones=[], mesa=[],
+                                             propios={"hdmi": dict(top="zybo_hdmi", axi=False, puertos=PH)},
+                                             fuentes={"hdmi": {"zybo_hdmi.vhd": lee("soluciones/ejemplos/hdmi", "zybo_hdmi.vhd")}, "pines": {"zybo.xdc": lee("soluciones/ejemplos/hdmi", "zybo_hdmi.xdc")}},
+                                             banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1=None, m1=None, s2=None, m2=None),
+                                             ins=dict(ms=36, sw=0, psw=0, btn=[None] * 4)))
     pl = {i: dict(placas.publica(q), plantilla=lee("modulos", q["xdc_rtl"])) for i in placas.disponibles() for q in [placas.carga(i)]}
     return dict(plantillas=r, soluciones=sol, ejemplos=ej, xdc_rtl=lee("modulos", PLACA["xdc_rtl"]), placa=placas.publica(PLACA), placas=pl, placa_defecto=PLACA_DEFECTO)

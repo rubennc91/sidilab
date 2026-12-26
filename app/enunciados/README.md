@@ -1,15 +1,9 @@
----
-titulo: Plantilla de enunciado
-tipo: plantilla
-nivel: Guía
-resumen: Estructura común de las prácticas y retos, y cómo escribir cuestionarios autocorregidos.
----
-# Plantilla de enunciado
+# Cómo escribir enunciados para SiDiLab URJC
 
-Esta guía describe la estructura común de los enunciados de SiDiLab. Cada enunciado es un fichero Markdown en `app/enunciados/`. Copia este fichero, cambia el nombre (por ejemplo `05-p-pwm.md`) y rellena cada apartado. Los ficheros se ordenan por su nombre.
+Guía para el profesorado: estructura común de los enunciados de SiDiLab y cómo escribir cuestionarios autocorregidos. Este fichero no aparece en la lista de prácticas de la aplicación. Cada enunciado es un fichero Markdown en `app/enunciados/`. Copia el de alguna práctica, cambia el nombre (por ejemplo `05-p-pwm.md`) y rellena cada apartado, empezando por la cabecera. Los ficheros se ordenan por su nombre.
 
 :::nota Cabecera
-La primera parte del fichero, entre dos líneas `---`, da los datos que aparecen en la lista: `titulo`, `tipo` (`guia`, `practica`, `reto` o `plantilla`), `nivel`, `duracion` y `resumen`. Además:
+La primera parte del fichero, entre dos líneas `---`, da los datos que aparecen en la lista: `titulo`, `tipo` (`guia`, `practica` o `reto`), `nivel`, `duracion` y `resumen`. Además:
 
 - `itinerario`: `hw` (solo hardware), `sw` (solo software) o `mixto`. La lista se agrupa por itinerario; sin él, el enunciado va al mixto.
 - `codigo`: H1, S3, M7… Ordena la lista dentro del itinerario y se muestra delante del título. Los enunciados sin código van al final.

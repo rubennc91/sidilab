@@ -1,20 +1,88 @@
 {
-  "id": "zybo",
-  "nombre": "Zybo Z7-10",
-  "fpga": "xc7z010clg400-1",
-  "procesador": "ps7",
-  "xdc": "zybo.xdc",
-  "xdc_rtl": "zybo_rtl.xdc",
-  "reloj": {"pin": "K17", "mhz": 125},
-  "pmod": {
-    "JA": "N15 L14 K16 K14 N16 L15 J16 J14",
-    "JC": "V15 W15 T11 T10 W14 Y14 T12 U12",
-    "JD": "T14 T15 P14 R14 U14 U15 V17 V18",
-    "JE": "V12 W16 J15 H15 V13 U17 T17 Y17"
-  },
-  "conectores": ["JA", "JC", "JD", "JE", "JF"],
-  "conectores_ps": ["JF"],
-  "sw": ["G15", "P15", "W13", "T16"],
-  "btn": ["K18", "P16", "K19", "Y16"],
-  "led": [["M14", "LD0"], ["M15", "LD1"], ["G14", "LD2"], ["D18", "LD3"], ["V16", "LD6 rojo"], ["F17", "LD6 verde"], ["M17", "LD6 azul"]]
+ "id": "zybo",
+ "nombre": "Zybo Z7-10",
+ "fpga": "xc7z010clg400-1",
+ "procesador": "ps7",
+ "xdc": "zybo.xdc",
+ "xdc_rtl": "zybo_rtl.xdc",
+ "reloj": {
+  "pin": "K17",
+  "mhz": 125
+ },
+ "pmod": {
+  "JA": "N15 L14 K16 K14 N16 L15 J16 J14",
+  "JC": "V15 W15 T11 T10 W14 Y14 T12 U12",
+  "JD": "T14 T15 P14 R14 U14 U15 V17 V18",
+  "JE": "V12 W16 J15 H15 V13 U17 T17 Y17"
+ },
+ "conectores": [
+  "JA",
+  "JC",
+  "JD",
+  "JE",
+  "JF"
+ ],
+ "conectores_ps": [
+  "JF"
+ ],
+ "sw": [
+  "G15",
+  "P15",
+  "W13",
+  "T16"
+ ],
+ "btn": [
+  "K18",
+  "P16",
+  "K19",
+  "Y16"
+ ],
+ "led": [
+  [
+   "M14",
+   "LD0"
+  ],
+  [
+   "M15",
+   "LD1"
+  ],
+  [
+   "G14",
+   "LD2"
+  ],
+  [
+   "D18",
+   "LD3"
+  ],
+  [
+   "V16",
+   "LD6 rojo"
+  ],
+  [
+   "F17",
+   "LD6 verde"
+  ],
+  [
+   "M17",
+   "LD6 azul"
+  ]
+ ],
+ "otros": {
+  "hdmi_tx_clk_p": "H16",
+  "hdmi_tx_clk_n": "H17",
+  "hdmi_tx_p": [
+   "D19",
+   "C20",
+   "B19"
+  ],
+  "hdmi_tx_n": [
+   "D20",
+   "B20",
+   "A20"
+  ],
+  "hdmi_tx_hpd": "E18",
+  "hdmi_tx_scl": "G17",
+  "hdmi_tx_sda": "G18",
+  "hdmi_tx_cec": "E19"
+ }
 }

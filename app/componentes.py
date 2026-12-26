@@ -7,7 +7,12 @@ AXI_SENALES = ("awaddr", "awprot", "awvalid", "awready", "wdata", "wstrb", "wval
                "araddr", "arprot", "arvalid", "arready", "rdata", "rresp", "rvalid", "rready")
 AXI_IMPRESCINDIBLES = set(AXI_SENALES) - {"awprot", "arprot"}
 VECTORES = ("std_logic_vector", "std_ulogic_vector", "unsigned", "signed")
-SUSTITUIBLES = re.compile(r"(system_)?ila(_\w*)?$|vio(_\w*)?$", re.I)   # IP de depuración de Xilinx: se cambian por una entidad vacía
+# IP de Xilinx y de Digilent que SiDiLab pone si el alumno las declara como componentes (como el IP Catalog de Vivado):
+# la ILA y la VIO se cambian por una entidad vacía; rgb2dvi (HDMI de Digilent) es una caja negra que lee el monitor; el
+# Clocking Wizard (clk_wiz) es un modelo: clk_out1 a 25 MHz (reloj de píxel de 640 x 480) y el resto de salidas al reloj de entrada
+SUSTITUIBLES = re.compile(r"(system_)?ila(_\w*)?$|vio(_\w*)?$|rgb2dvi(_\w*)?$|clk_wiz(_\w*)?$", re.I)
+RGB2DVI = re.compile(r"rgb2dvi(_\w*)?$", re.I)
+CLK_WIZ = re.compile(r"clk_wiz(_\w*)?$", re.I)
 
 
 class ErrorVHDL(ValueError):
@@ -220,8 +225,8 @@ def interfaz(fuentes, top=None):
     axi = interfaz_axi(e["puertos"])
     usuario = [p for p in e["puertos"] if not (axi and p["nombre"].lower() in axi["propios"])]
     for p in usuario:
-        if p["dir"] == "inout":
-            raise ErrorVHDL(f"{e['nombre']}: el puerto {p['nombre']} es inout; SiDiLab aún no admite puertos bidireccionales", e["fichero"], e["linea"])
+        if p["dir"] == "inout" and (p["ancho"] != 1 or p["tipo"] != "std_logic"):
+            raise ErrorVHDL(f"{e['nombre']}: el puerto {p['nombre']} es inout de {p['ancho']} bits; SiDiLab admite puertos bidireccionales de tipo std_logic (por ejemplo, el SDA del I²C)", e["fichero"], e["linea"])
         if p["ancho"] > 32:
             raise ErrorVHDL(f"{e['nombre']}: el puerto {p['nombre']} tiene {p['ancho']} bits; el máximo es 32", e["fichero"], e["linea"])
     return dict(top=e["nombre"], ip=nombre_ip(e["nombre"]), fichero=e["fichero"], axi=axi, puertos=usuario,
@@ -236,8 +241,39 @@ def instancia(top, usadas=()):
     return f"{base}_{n}"
 
 
-def sustitutos(fuentes):
-    """Entidades vacías para la ILA/VIO de Xilinx instanciadas como componentes. Devuelve {fichero: texto}."""
+def _clk_wiz(nom, ports, fin_mhz):
+    """Modelo del Clocking Wizard con los puertos que declara el alumno: clk_out1 a 25 MHz (divisor entero del reloj de entrada),
+    las demás clk_outN iguales al reloj de entrada, y locked a 1 tras 16 ciclos sin reset."""
+    ent, sal = [], []
+    for d in _trozos(ports):
+        nombres, _, resto = d.partition(":")
+        for n in nombres.split(","):
+            (ent if re.match(r"\s*in\b", resto, re.I) else sal).append(n.strip())
+    clk = next((n for n in ent if re.fullmatch(r"clk_in1|clk_in|clk\w*", n, re.I)), ent[0] if ent else None)
+    rst = next((n for n in ent if re.fullmatch(r"resetn?|rst_?n?", n, re.I)), None)
+    activo = "'0'" if rst and rst.lower().endswith("n") else "'1'"
+    div = max(2, round(fin_mhz / 25))
+    cuerpo = ""
+    for n in sal:
+        if re.fullmatch(r"clk_out1", n, re.I):
+            cuerpo += f"  {n} <= '1' when div_n < {div // 2} else '0';\n"
+        elif re.fullmatch(r"clk_out\d+", n, re.I):
+            cuerpo += f"  {n} <= {clk};\n"
+        elif re.fullmatch(r"locked", n, re.I):
+            cuerpo += f"  {n} <= '1' when cuenta = 15 else '0';\n"
+        else:
+            cuerpo += f"  {n} <= '0';\n"
+    return (f"-- Modelo de {nom} (Clocking Wizard de Xilinx) generado por SiDiLab: clk_out1 = reloj de entrada / {div} (25 MHz con {fin_mhz:g} MHz);\n"
+            f"-- el resto de clk_outN, el reloj de entrada; locked a 1 tras 16 ciclos.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\n\n"
+            f"entity {nom} is\n  port ({ports});\nend entity;\n\narchitecture modelo of {nom} is\n"
+            f"  signal div_n : integer range 0 to {div - 1} := 0;\n  signal cuenta : integer range 0 to 15 := 0;\nbegin\n"
+            f"  process ({clk}) begin\n    if rising_edge({clk}) then\n      if div_n = {div - 1} then div_n <= 0; else div_n <= div_n + 1; end if;\n"
+            + (f"      if {rst} = {activo} then cuenta <= 0;\n      elsif cuenta /= 15 then cuenta <= cuenta + 1; end if;\n" if rst else "      if cuenta /= 15 then cuenta <= cuenta + 1; end if;\n")
+            + f"    end if;\n  end process;\n{cuerpo}end architecture;\n")
+
+
+def sustitutos(fuentes, fin_mhz=125):
+    """Entidades para las IP de SUSTITUIBLES instanciadas como componentes (vacías, o el modelo del Clocking Wizard). Devuelve {fichero: texto}."""
     ents, r = entidades(fuentes), {}
     for k, (f, nom, decl) in componentes_declarados(fuentes).items():
         if k in ents or not SUSTITUIBLES.match(nom):
@@ -246,6 +282,8 @@ def sustitutos(fuentes):
         ports = _parentesis(decl, p.end() - 1)[0] if p else ""
         g = re.search(r"\bgeneric\s*\(", decl, re.I)
         gens = _parentesis(decl, g.end() - 1)[0] if g else ""
+        if CLK_WIZ.match(nom):
+            r[f"sidilab_{nom.lower()}.vhd"] = _clk_wiz(nom, ports, fin_mhz); continue
         cuerpo = ""
         for d in _trozos(ports):
             nombres, _, resto = d.partition(":")
@@ -253,7 +291,7 @@ def sustitutos(fuentes):
             if m:
                 cero = "(others => '0')" if "(" in m[1] else "'0'"
                 cuerpo += "".join(f"  {n.strip()} <= {cero};\n" for n in nombres.split(","))
-        r[f"sidilab_{nom.lower()}.vhd"] = (f"-- Sustituto de {nom} (IP de depuración de Xilinx) generado por SiDiLab: no hace nada.\n"
+        r[f"sidilab_{nom.lower()}.vhd"] = (f"-- Sustituto de {nom} generado por SiDiLab: no hace nada.\n"
                                            f"-- Para ver señales internas, usa el analizador lógico de SiDiLab.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\n\n"
                                            f"entity {nom} is\n" + (f"  generic ({gens});\n" if gens.strip() else "") + (f"  port ({ports});\n" if ports.strip() else "")
                                            + f"end entity;\n\narchitecture vacia of {nom} is\nbegin\n{cuerpo}end architecture;\n")
@@ -369,8 +407,10 @@ def _puertos_usuario(puertos, prohibidos=()):
     for p in puertos:
         n, d, w = str(p[0]).strip(), str(p[1]), int(p[2])
         _valida(n, "El puerto")
-        if d not in ("in", "out"):
-            raise ErrorVHDL(f"{n}: la dirección es in u out")
+        if d not in ("in", "out", "inout"):
+            raise ErrorVHDL(f"{n}: la dirección es in, out o inout")
+        if d == "inout" and int(p[2]) != 1:
+            raise ErrorVHDL(f"{n}: los puertos inout son de 1 bit (std_logic)")
         if not 1 <= w <= 32:
             raise ErrorVHDL(f"{n}: el ancho va de 1 a 32 bits")
         if n.lower() in vistos or re.match(r"s\d*_axi_", n, re.I):
@@ -392,10 +432,11 @@ def plantilla(nombre, axi=True, registros=4, puertos=()):
         if not us:
             raise ErrorVHDL("Un componente sin AXI necesita al menos un puerto")
         cab = ["library ieee;", "use ieee.std_logic_1164.all;", "use ieee.numeric_std.all;", "", f"entity {nombre} is", "  port ("]
-        cab.append(";\n".join(f"    {n:<12}: {d:<4}{_tipo(w)}" for n, d, w in us))
+        cab.append(";\n".join(f"    {n:<12}: {d:<6}{_tipo(w)}" for n, d, w in us))
         cuerpo = ["  );", f"end {nombre};", "", f"architecture rtl of {nombre} is", "", "begin", "",
                   "  -- Escribe aquí tu diseño. Mientras tanto las salidas valen 0.",
                   *(f"  {n} <= {chr(39) + '0' + chr(39) if w == 1 else '(others => ' + chr(39) + '0' + chr(39) + ')'};" for n, d, w in us if d == "out"),
+                  *(f"  {n} <= 'Z';   -- suelta la línea (pull-up); para tirar a 0: {n} <= '0' when ... else 'Z';" for n, d, w in us if d == "inout"),
                   "", "end rtl;", ""]
         return {f"{nombre}.vhd": "\n".join(cab + cuerpo)}, nombre
     if registros not in REGISTROS:

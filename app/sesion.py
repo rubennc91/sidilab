@@ -310,7 +310,7 @@ class Sesion:
         g = p["gen"]
         self._p = p
         tmp = self.d / f"vivo.{threading.get_ident()}.tmp"
-        tmp.write_text(" ".join(map(str, [p["sw"], 0, 0, 0, 0, *g[0], *g[1], p["psw"], p["enc"]["sw"], getattr(self, "mascara", 0)])))
+        tmp.write_text(" ".join(map(str, [p["sw"], 0, 0, 0, 0, *g[0], *g[1], p["psw"], p["enc"]["sw"], getattr(self, "mascara", 0), *p["sens"], (p["mic"] - 1) if p["mic"] and p["salida"][p["mic"] - 1] else -1])))
         os.replace(tmp, self.d / "vivo.txt")
 
     def _tramo(self, p, ms):
@@ -477,6 +477,9 @@ class Sesion:
         lv = self.pend.pop("v", []) + self._nuevas("vga.csv")      # fotogramas del monitor VGA (Nexys)
         self.pend["v"] = [l for l in lv if l.count(",") == 1 and l.split(",")[1].isdigit() and int(l.split(",")[1]) >= c1]
         res["trazas"]["vga"] = M.vga_trazas(self.d, lv, c0, c1)
+        la = self.pend.pop("au", []) + self._nuevas("audio.csv")     # salida de audio (Nexys)
+        self.pend["au"] = [l for l in la if l.split(",")[0].isdigit() and int(l.split(",")[0]) >= c1]
+        res["trazas"]["audio"] = M.audio_trazas(la, c0, c1)
         for _, k, v in extra["ila"]["cambios"]:
             ini[k] = v
         self.prev_i = ini

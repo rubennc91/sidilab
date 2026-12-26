@@ -73,7 +73,7 @@ static bool rebota(double ms,double t0,double t1){ bool on=ms>=t0&&ms<t1; if(!C.
       double u=((n*2654435761u)>>12&1023)/1024.0; bool nuevo=!k; return u<(ms-e)/R?nuevo:!nuevo; } }
   return on; }
 // Periféricos de la placa (Nexys 4): LEDs, display de 8 dígitos y UART por USB en pines de la PL. Índices de LEE() (generado.h).
-static struct { int baud=115200, nbt=0; double bt[8][2]={}; int nled=0, led[32]={}, seg[16], utx=-1, vga[14]; } P;
+static struct { int baud=115200, nbt=0; double bt[8][2]={}; int nled=0, led[32]={}, seg[16], utx=-1, vga[14], hdmi=0, acl[2][3]={{-1,-1,-1},{-1,-1,-1}}; double sens[3]={0,0,25}; int aud[2]={-1,-1}, mic[2]={-1,-1}, micsrc=-1, tmp[3]={-1,-1,-1}; } P;
 // Botones de la placa: los 4 primeros en vivo son los bits 0-3 de C.viv (como en la Zybo); el resto, los bits 25-28
 static bool boton(int i,double ms){ bool v=i<4?(C.viv>>i&1):(C.viv>>(21+i)&1); return rebota(ms,P.bt[i][0],P.bt[i][1])||v; }
 // UART RX: lo que escribe el terminal, a P.baud baudios (8N1, LSB primero), en reposo a 1
@@ -101,9 +101,10 @@ struct Ps2 { uint64_t ini[512]; uint8_t b[512]; int n=0,cur=0; double bitc=1;
 // traseros de 48 píxeles y 33 líneas). El píxel dura lo que mida la línea / 800, y se lee en su centro. La polaridad de
 // cada sincronismo se deduce (el pulso es el nivel más corto). Cada fotograma va a vga_<n>.bin (640 x 480, 2 bytes por
 // píxel, 0x0RGB) y una línea «n,ciclo» a vga.csv. Las medidas, a protocolo.txt.
-struct Vga { uint16_t fb[480][640]; uint64_t hcam=0,hfin=0,hlo=0,hhi=0,hini=0,hper=0,hpul=0; long linea=-1000000,lineas=0,vlo=0,vhi=0,vper=0,vpul=0,vlin=0;
+// El fotograma es de 24 bits (3 bytes por píxel, R G B): la VGA de 12 bits se amplía (x17) y el HDMI va entero.
+struct Vga { uint32_t fb[480][640]; uint64_t hcam=0,hfin=0,hlo=0,hhi=0,hini=0,hper=0,hpul=0; long linea=-1000000,lineas=0,vlo=0,vhi=0,vper=0,vpul=0,vlin=0;
   int lastx=-1,frames=0; bool hinv=false,vinv=false,prevh=1,prevv=1; double ppx=4;
-  void step(uint64_t c,bool h,bool v,uint16_t rgb,FILE* idx){
+  void step(uint64_t c,bool h,bool v,uint32_t rgb,FILE* idx){
     if(h!=prevh){ uint64_t d=c-hcam; hcam=c; if(prevh) hhi=d; else hlo=d; if(hlo&&hhi) hinv=hlo>hhi;
       if(prevh==hinv){ hfin=c; hpul=d; linea++; lastx=-1; vlin++; }          // acaba el pulso de HSYNC: empieza el pórtico trasero
       else { if(hini){ hper=c-hini; ppx=hper/800.0; } hini=c; }              // empieza el pulso: una línea entera desde el anterior
@@ -116,11 +117,57 @@ struct Vga { uint16_t fb[480][640]; uint64_t hcam=0,hfin=0,hlo=0,hhi=0,hini=0,hp
     double rel=(c-hfin)/ppx-48; int x=(int)rel; if(rel<0||x>=640||x==lastx||rel-x<0.5) return;
     fb[linea][x]=rgb; lastx=x; if(x==639) lineas++; }
   void vuelca(uint64_t c,FILE* idx){ if(frames>=40) return; char n[64]; snprintf(n,64,"vga_%d.bin",frames); extern FILE* abre(const char*,const char*);
-    if(FILE* f=abre(n,"wb")){ fwrite(fb,2,480*640,f); fclose(f); fprintf(idx,"%d,%lu\n",frames,(unsigned long)c); fflush(idx); frames++; memset(fb,0,sizeof fb); } } };
+    static uint8_t px[480*640*3]; for(int i=0;i<480*640;i++){ uint32_t v=(&fb[0][0])[i]; px[3*i]=v>>16; px[3*i+1]=v>>8; px[3*i+2]=v; }
+    if(FILE* f=abre(n,"wb")){ fwrite(px,1,sizeof px,f); fclose(f); fprintf(idx,"%d,%lu\n",frames,(unsigned long)c); fflush(idx); frames++; memset(fb,0,sizeof fb); } } };
 static Vga* vga=nullptr;
+// Monitor HDMI (rgb2dvi de Digilent): en cada flanco de subida de PixelClk lee vid_pData (R en 23:16, B en 15:8 y G en 7:0,
+// como el IP), HSYNC, VSYNC y vid_pVDE. Coloca los píxeles con vid_pVDE, como un monitor DVI: la línea empieza al subir y
+// acaba al bajar; un hueco sin vídeo de más de tres líneas empieza imagen nueva. Mide el reloj de píxel y los totales.
+struct Hdmi { uint64_t ult=0,per=0,defin=0; long x=0,y=0,hcnt=0,htot=0,hact=0,vlin=0,vtot=0,vact=0; bool pde=0,phs=0,pvs=0,hecha=0,vde=0; int alto=0; bool pck=0;
+  void step(uint64_t c,uint32_t dat,bool hs,bool vs,bool de,bool ck,Vga* m,FILE* idx){
+    bool sube=ck&&!pck; if(ck&&pck){ if(++alto>64) sube=true; } else alto=0; pck=ck;     // PixelClk = reloj del sistema: cada ciclo es un píxel
+    if(!sube) return;
+    if(ult) per=c-ult; ult=c; hcnt++;
+    if(hs&&!phs){ if(hcnt>1) htot=hcnt; hcnt=0; vlin++; } phs=hs;
+    if(vs&&!pvs){ if(vlin>1) vtot=vlin; vlin=0; } pvs=vs;
+    if(de){ vde=1;
+      if(!pde){ x=0; if(defin&&per&&htot&&c-defin>(uint64_t)(3*htot*per)){ if(!hecha&&y>0) m->vuelca(c,idx); vact=y; y=0; hecha=0; } }
+      if(x<640&&y<480) m->fb[y][x]=(dat&0xFF0000)|((dat&0xFF)<<8)|((dat>>8)&0xFF); x++; }
+    else if(pde){ hact=x; y++; defin=c; if(y==480&&!hecha){ m->vuelca(c,idx); hecha=1; } }
+    pde=de; } };
+static Hdmi* hdmi=nullptr;
+// Acelerómetros ADXL362: [0] el de la Nexys 4, [1] el Pmod ACL2. CS, SCLK y MOSI son índices de LEE(); la inclinación
+// (grados) da la gravedad en cada eje. SCLK se mide entre flancos de subida con CS a 0.
+static Adxl362 acl[2]; static bool hay_acl[2]; static long acl_rap[2]; static double acl_f[2]; static int64_t acl_ult[2]={-1,-1}; static bool acl_ck[2];
+static void acl_g(){ const double r=M_PI/180; double x=P.sens[0]*r,y=P.sens[1]*r; for(auto& a:acl){ a.ax=std::sin(x); a.ay=std::sin(y); a.az=std::cos(x)*std::cos(y); a.temp=P.sens[2]; } }
+// Audio de la Nexys 4: AUD_PWM pasa por un filtro paso bajo de 4.º orden (Butterworth, unos 15 kHz) hecho con dos filtros
+// de variable de estado; AUD_SD a 0 apaga el amplificador. La salida se guarda a 48 kHz en audio.csv (ciclo, voltios).
+struct Audio { double f,l1=0,b1=0,l2=0,b2=0; const double d1=1/0.5412,d2=1/1.3066; uint64_t per,sig; long n=0,on=0,tot=0,flancos=0; bool pp=0; double vmin=9,vmax=-1;
+  Audio(){ f=2*std::sin(M_PI*15000/FCLK); per=(uint64_t)std::llround(FCLK/48000); sig=per; }
+  void step(uint64_t c,bool pw,bool sd,FILE* fo){ double x=pw?3.3:0; l1+=f*b1; double h1=x-l1-d1*b1; b1+=f*h1; l2+=f*b2; double h2=l1-l2-d2*b2; b2+=f*h2;
+    tot++; if(sd) on++; if(pw!=pp){ flancos++; pp=pw; }
+    if(c>=sig){ sig+=per; double v=sd?l2:0; if(fo) fprintf(fo,"%lu,%.4f\n",(unsigned long)c,v); n++; if(v<vmin) vmin=v; if(v>vmax) vmax=v; } } };
+// Micrófono MEMS (ADMP421) de la Nexys 4: salida PDM de un modulador sigma-delta de 2.º orden al ritmo de MIC_CLK. Con LRSEL a 0 el
+// dato cambia al bajar el reloj (vale al subir); con LRSEL a 1, al revés. Oye el generador elegido (parte alterna, 1,65 V = fondo de escala).
+struct Mic { bool ck=0,dat=0; double i1=0,i2=0; long fl=0; uint64_t ult=0; double fmin=1e12,fmax=0;
+  void bit(double x){ if(x>0.9) x=0.9; if(x<-0.9) x=-0.9; double y=dat?1:-1; i1+=x-y; i2+=i1-y; dat=i2>=0; }
+  void step(uint64_t c,bool nck,bool lr,double x){
+    if(nck&&!ck){ fl++; if(ult){ double fr=FCLK/(double)(c-ult); if(fr<fmin) fmin=fr; if(fr>fmax) fmax=fr; } ult=c; if(lr) bit(x); }
+    if(!nck&&ck&&!lr) bit(x);
+    ck=nck; } };
+// Sensor de temperatura ADT7420 (Nexys 4): SCL y SDA son niveles de la línea (LEE); tmp[2] es el pin inout de SDA, del que tira el sensor
+static Adt7420* adt=nullptr; static bool adt_suelta=1,adt_ck=1; static int64_t adt_ult=-1; static double adt_f=0; static long adt_rap=0;
+static Audio* aud=nullptr; static Mic* mic=nullptr; static FILE* fau=nullptr;
+static void acl_informe(FILE* f){ for(int i=0;i<2;i++) if(hay_acl[i]){ const Adxl362& a=acl[i];
+  fprintf(f,"ACL,%s,%ld,%ld,%ld,%.0f,%ld,%ld,%ld,%ld,%d\n",i?"ACL2":"ACL",a.bytes,a.cortos,acl_rap[i],acl_f[i],a.sin_medir,a.raras,a.modo_mal,a.leidos_id,(int)a.midiendo()); } }
 static FILE *fled=nullptr,*f7=nullptr,*fu=nullptr,*fv=nullptr; static bool hay_leds,hay_seg,hay_utx,hay_vga; static unsigned led_pr=~0u;
 static void uart_informe(FILE* f){ if(hay_utx) fprintf(f,"UARTX,%ld,%ld,%d\n",utx.bytes,utx.errores,P.baud);
-  if(hay_vga) fprintf(f,"VGA,%d,%lu,%lu,%ld,%ld,%d,%d\n",vga->frames,(unsigned long)vga->hper,(unsigned long)vga->hpul,vga->vper,vga->vpul,(int)vga->hinv,(int)vga->vinv); }
+  if(hdmi) fprintf(f,"HDMI,%d,%lu,%ld,%ld,%ld,%ld,%d\n",vga->frames,(unsigned long)hdmi->per,hdmi->htot,hdmi->hact,hdmi->vtot,hdmi->vact?hdmi->vact:hdmi->y,(int)hdmi->vde);
+  acl_informe(f);
+  if(adt) fprintf(f,"ADT,%ld,%ld,%ld,%ld,%ld,%d,%ld,%.0f,%d\n",adt->starts,adt->stops,adt->bytes,adt->nack,adt->leidas,adt->mala,adt_rap,adt_f,P.tmp[2]);
+  if(aud) fprintf(f,"AUDIO,%ld,%ld,%ld,%ld,%.3f,%.3f\n",aud->n,aud->on,aud->tot,aud->flancos,aud->n?aud->vmin:0,aud->n?aud->vmax:0);
+  if(mic) fprintf(f,"MIC,%ld,%.0f,%.0f,%d\n",mic->fl,mic->fl>1?mic->fmin:0,mic->fmax,P.micsrc);
+  if(!hdmi&&hay_vga) fprintf(f,"VGA,%d,%lu,%lu,%ld,%ld,%d,%d\n",vga->frames,(unsigned long)vga->hper,(unsigned long)vga->hpul,vga->vper,vga->vpul,(int)vga->hinv,(int)vga->vinv); }
 // Display: segmentos y ánodos activos a 0. Cada dígito muestra el dibujo que ha durado más mientras su ánodo estaba a 0
 // (ventanas de 1 ms); se apaga si su ánodo no baja en 50 ms. seg7.csv se escribe como mucho cada 0,2 ms.
 static int s7_lat[8],s7_cur[8],s7_pr[8]={-1,-1,-1,-1,-1,-1,-1,-1}; static long s7_run[8],s7_best[8]; static uint64_t s7_ult[8],s7_ven[8],s7_esc=0; static bool s7_act[8];
@@ -133,7 +180,7 @@ static void seg7_escribe(bool forzar){ int e[8]; bool cam=false; for(int i=0;i<8
 static int entv[256]; static bool entradas(double s){ double ms=s*1e3; bool cambia=false;
   for(int i=0;i<C.nent;i++){ int o=C.ent[i][1],v=0; if(o>=1&&o<=4) v=(C.sw>>(o-1))&1; else if(o>=5&&o<=8) v=rebota(ms,C.btn[o-5][0],C.btn[o-5][1])||(C.viv>>(o-5)&1); else if(o==10) v=a0.sd; else if(o==11) v=a1.sd; else if(o>=20&&o<=23) v=(C.psw>>(o-20))&1; else if(o>=24&&o<=27) v=(ms>=C.pbtn[o-24][0]&&ms<C.pbtn[o-24][1])||(C.viv>>(o-20)&1); else if(o>=30&&o<=33) v=fila(33-o,ms);
     else if(o==34){ int f=fase(ms); v=f==0||f==3; } else if(o==35) v=fase(ms)<=1; else if(o==36) v=(ms>=C.ebtn[0]&&ms<C.ebtn[1])||(C.viv>>24&1); else if(o==37) v=C.esw; else if(o==40) v=0; else if(o==44) v=mo.sa(); else if(o==45) v=mo.sb();
-    else if(o>=100&&o<116) v=(C.sw>>(o-100))&1; else if(o>=120&&o<128) v=boton(o-120,ms); else if(o>=140&&o<148) v=!boton(o-140,ms); else if(o==160) v=urx.nivel(cyc); else if(o==161) v=ps2.reloj(cyc); else if(o==162) v=ps2.dato(cyc); if(v!=entv[i]){ entv[i]=v; cambia=true; } ENTRADA(C.ent[i][0],v); } return cambia; }
+    else if(o>=100&&o<116) v=(C.sw>>(o-100))&1; else if(o>=120&&o<128) v=boton(o-120,ms); else if(o>=140&&o<148) v=!boton(o-140,ms); else if(o==160) v=urx.nivel(cyc); else if(o==161) v=ps2.reloj(cyc); else if(o==162) v=ps2.dato(cyc); else if(o==163) v=acl[0].so; else if(o==164) v=acl[0].irq(1); else if(o==165) v=acl[0].irq(2); else if(o==166) v=mic&&mic->dat; else if(o==48) v=acl[1].so; else if(o==50) v=acl[1].irq(2); else if(o==51) v=acl[1].irq(1); if(v!=entv[i]){ entv[i]=v; cambia=true; } ENTRADA(C.ent[i][0],v); } return cambia; }
 static bool hay_ad1, hay_da2, hay_cls, hay_oled, hay_hb5;   // los modelos de los Pmod solo se calculan si les llega alguna señal
 static void ev(){ t->eval();
   if(t->zl_clk&&t->zl_rst_n){ cyc++; double s=cyc/FCLK; unsigned d=DIGITALES(); dcur=d;
@@ -156,12 +203,24 @@ static void ev(){ t->eval();
     if(hay_leds){ unsigned m=0; for(int j=0;j<P.nled;j++) if(P.led[j]>=0&&LEE(P.led[j])) m|=1u<<j; if(m!=led_pr){ led_pr=m; fprintf(fled,"%lu,%u\n",(unsigned long)cyc,m); } }
     if(hay_seg){ seg7(); if((cyc&63)==0) seg7_escribe(false); }
     if(hay_utx){ int c=utx.step(cyc,LEE(P.utx)); if(c>=0) fprintf(fu,"%d,%.9f\n",c,cyc/FCLK); }
-    if(hay_vga){ unsigned rgb=0; for(int j=0;j<12;j++) if(P.vga[j]>=0&&LEE(P.vga[j])) rgb|=1u<<(j<4?8+j:j<8?j:j-8); /* 0x0RGB: rojo arriba, azul abajo */ vga->step(cyc,P.vga[12]<0||LEE(P.vga[12]),P.vga[13]<0||LEE(P.vga[13]),(uint16_t)rgb,fv); }
+    if(hay_vga){ unsigned rgb=0; for(int j=0;j<12;j++) if(P.vga[j]>=0&&LEE(P.vga[j])) rgb|=1u<<(j<4?8+j:j<8?j:j-8); /* 0x0RGB: rojo arriba, azul abajo */ vga->step(cyc,P.vga[12]<0||LEE(P.vga[12]),P.vga[13]<0||LEE(P.vga[13]),(rgb>>8&15)*0x110000u+(rgb>>4&15)*0x1100u+(rgb&15)*0x11u,fv); }
+    for(int i=0;i<2;i++) if(hay_acl[i]){ const int* q=P.acl[i]; bool cs=q[0]<0||LEE(q[0]),ck=q[1]>=0&&LEE(q[1]);
+      if(!cs&&!acl_ck[i]&&ck){ if(acl_ult[i]>=0){ double f=FCLK/(cyc-acl_ult[i]); if(f>acl_f[i]) acl_f[i]=f; if(f>8.2e6) acl_rap[i]++; } acl_ult[i]=cyc; } if(cs) acl_ult[i]=-1; acl_ck[i]=ck;
+      acl[i].step(cs,ck,q[2]>=0&&LEE(q[2])); if((cyc&1023)==0) acl[i].actualiza(); }
+    if(adt){ bool ck=P.tmp[0]<0||LEE(P.tmp[0]); adt->step(ck,P.tmp[1]<0||LEE(P.tmp[1]));
+      if(ck&&!adt_ck){ if(adt_ult>=0){ double f=FCLK/(double)(cyc-adt_ult); if(f>adt_f) adt_f=f; if(f>408e3) adt_rap++; } adt_ult=cyc; } adt_ck=ck;
+      if(adt->fase==Adt7420::LIBRE) adt_ult=-1;
+      bool su=!adt->pull; if(su!=adt_suelta){ adt_suelta=su; TIRA(P.tmp[2],su); t->eval(); } }
+    if(aud) aud->step(cyc,P.aud[0]>=0&&LEE(P.aud[0]),P.aud[1]<0||LEE(P.aud[1]),fau);
+    if(mic){ double x=0; if(P.micsrc==0||P.micsrc==1) x=(C.g[P.micsrc].v(s)-C.g[P.micsrc].o)/1.65; mic->step(cyc,LEE(P.mic[0]),P.mic[1]>=0&&LEE(P.mic[1]),x); }
+#if HAY_HDMI
+    if(hdmi){ uint32_t dat; bool hs,vs,de,ck; HDMI_V(t,dat,hs,vs,de,ck); hdmi->step(cyc,dat,hs,vs,de,ck,vga,fv); }
+#endif
     if(entradas(s)) t->eval();
     d=DIGITALES()|(unsigned)a0.sd<<NDIG|(unsigned)a1.sd<<(NDIG+1); if(d!=prev){ prev=d; fprintf(fd,"%lu,%u\n",(unsigned long)cyc,d); }
     static double pa=-1,pb=-1; if(da.v!=pa||db.v!=pb){ pa=da.v; pb=db.v; fprintf(fa,"%lu,%.5f,%.5f\n",(unsigned long)cyc,pa,pb); }
     for(int k=0;k<NILA;k++){ uint64_t v=ILA_V(t,k); if(v!=ilap[k]||cyc==1){ ilap[k]=v; fprintf(fi,"%lu,%d,%llx\n",(unsigned long)cyc,k,(unsigned long long)v); } }
-    if((cyc&255)==0){ fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); if(fo) fflush(fo); if(fm) fflush(fm); if(fled) fflush(fled); if(f7) fflush(f7); if(fu) fflush(fu); }
+    if((cyc&255)==0){ fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); if(fo) fflush(fo); if(fm) fflush(fm); if(fled) fflush(fled); if(f7) fflush(f7); if(fu) fflush(fu); if(fau) fflush(fau); }
     if(cyc%2500==0){ vivo(); rewind(fl); v1.informe(fl); v2.informe(fl); cls_informe(fl); oled_informe(fl); hb5_informe(fl); uart_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); } }
 #ifndef SOLO
   if(ag) ag->handleInterrupts();
@@ -184,7 +243,8 @@ struct Maestro : AxiLite {
 FILE* abre(const char* n,const char* m){ char p[1024]; snprintf(p,1024,"%s/%s",getenv("SALIDA"),n); return fopen(p,m); }
 static void vivo(){ char p[1024]; snprintf(p,1024,"%s/vivo.txt",getenv("SALIDA")); struct stat st; if(stat(p,&st)) return;
   if(st.st_mtim.tv_sec==vt.tv_sec&&st.st_mtim.tv_nsec==vt.tv_nsec) return; vt=st.st_mtim; FILE* f=fopen(p,"r"); if(!f) return;
-  int sw,b[4]; Canal g[2]; bool ok=fscanf(f,"%d %d %d %d %d",&sw,b,b+1,b+2,b+3)==5; for(auto& x:g) ok&=fscanf(f,"%d %lf %lf %lf %lf %lf",&x.forma,&x.f,&x.a,&x.o,&x.d,&x.ph)==6; int psw,esw; unsigned vm; bool hp=fscanf(f,"%d",&psw)==1, he=hp&&fscanf(f,"%d",&esw)==1, hv=he&&fscanf(f,"%u",&vm)==1; fclose(f);
+  int sw,b[4]; Canal g[2]; bool ok=fscanf(f,"%d %d %d %d %d",&sw,b,b+1,b+2,b+3)==5; for(auto& x:g) ok&=fscanf(f,"%d %lf %lf %lf %lf %lf",&x.forma,&x.f,&x.a,&x.o,&x.d,&x.ph)==6; int psw,esw; unsigned vm; bool hp=fscanf(f,"%d",&psw)==1, he=hp&&fscanf(f,"%d",&esw)==1, hv=he&&fscanf(f,"%u",&vm)==1; double s3[3]; bool hs=hv&&fscanf(f,"%lf %lf %lf",s3,s3+1,s3+2)==3; int ms_=-1; bool hm=hs&&fscanf(f,"%d",&ms_)==1; fclose(f);
+  if(ok&&hs){ for(int i=0;i<3;i++) P.sens[i]=s3[i]; acl_g(); if(adt&&adt->temp!=P.sens[2]){ adt->temp=P.sens[2]; adt->actualiza(); } } if(ok&&hm&&ms_>=-1&&ms_<=1) P.micsrc=ms_;
   if(ok){ C.sw=sw&0xFFFF; C.g[0]=g[0]; C.g[1]=g[1]; if(hp) C.psw=psw&15; if(he) C.esw=esw&1; C.viv=hv?vm:0; } }
 static void arranca(){
   for(int& x:P.seg) x=-1; for(int& x:P.vga) x=-1;
@@ -195,7 +255,7 @@ static void arranca(){
     // placa: baudios, botones (inicio y fin en ms), LEDs, display (A-G, punto, AN0-AN7) y UART TX, como índices de LEE()
     auto J=[&](int& x){ return fscanf(c,"%d",&x)==1; };
     if(J(P.baud)&&J(P.nbt)){ if(P.nbt>8||P.nbt<0) P.nbt=0; for(int i=0;i<P.nbt;i++) if(fscanf(c,"%lf %lf",&P.bt[i][0],&P.bt[i][1])!=2) break;
-      if(J(P.nled)){ if(P.nled>32||P.nled<0) P.nled=0; for(int i=0;i<P.nled;i++) J(P.led[i]); } for(int& x:P.seg) J(x); J(P.utx); for(int& x:P.vga) if(!J(x)) break; }
+      if(J(P.nled)){ if(P.nled>32||P.nled<0) P.nled=0; for(int i=0;i<P.nled;i++) J(P.led[i]); } for(int& x:P.seg) J(x); J(P.utx); for(int& x:P.vga) if(!J(x)) break; J(P.hdmi); for(auto& a:P.acl) for(int& x:a) J(x); for(double& x:P.sens) if(fscanf(c,"%lf",&x)!=1) break; for(int& x:P.aud) J(x); for(int& x:P.mic) J(x); J(P.micsrc); for(int& x:P.tmp) J(x); }
     fclose(c); }
   for(int& x:entv) x=-1; hay_ad1=C.pin[0]>=0||C.pin[1]>=0; hay_da2=C.pin[2]>=0||C.pin[3]>=0||C.pin[4]>=0||C.pin[5]>=0;
   hay_cls=C.cls[0]>=0||C.cls[2]>=0; if(hay_cls) fc=abre("cls.csv","w");
@@ -203,10 +263,16 @@ static void arranca(){
   hay_hb5=C.hb5[0]>=0||C.hb5[1]>=0; if(hay_hb5) fm=abre("motor.csv","w");
   if(P.baud<300) P.baud=115200; urx.bitc=utx.bitc=FCLK/P.baud; ps2.bitc=FCLK/12500;
   hay_vga=P.vga[12]>=0&&P.vga[13]>=0; if(hay_vga){ vga=new Vga(); vga->ppx=FCLK/25e6; fv=abre("vga.csv","w"); }
+#if HAY_HDMI
+  if(P.hdmi&&!hay_vga){ vga=new Vga(); hdmi=new Hdmi(); fv=abre("vga.csv","w"); }
+#endif
+  for(int i=0;i<2;i++) hay_acl[i]=P.acl[i][0]>=0||P.acl[i][1]>=0; acl_g();
+  if(P.tmp[1]>=0){ adt=new Adt7420(); adt->temp=P.sens[2]; adt->actualiza(); }
+  if(P.aud[0]>=0){ aud=new Audio(); fau=abre("audio.csv","w"); } if(P.mic[0]>=0) mic=new Mic();
   hay_leds=false; for(int j=0;j<P.nled;j++) hay_leds|=P.led[j]>=0; if(hay_leds) fled=abre("leds.csv","w");
   hay_seg=false; for(int i=8;i<16;i++) hay_seg|=P.seg[i]>=0; if(hay_seg) f7=abre("seg7.csv","w");
   hay_utx=P.utx>=0; if(hay_utx) fu=abre("uart_t.txt","w");
-  t=new Vsistema; entradas(0); MAPA(); }
+  t=new Vsistema; BIDIR_INI(); entradas(0); MAPA(); }
 #ifndef SOLO
 RenodeAgent* Init(){ arranca();
   static uint8_t d8[8]; static uint64_t d64[4]; auto* b=new Maestro; b->clk=&t->zl_clk; b->rst=&t->zl_rst_n;
