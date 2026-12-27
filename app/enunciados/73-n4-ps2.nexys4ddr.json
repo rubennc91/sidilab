@@ -1,0 +1,91 @@
+{
+ "placa": "nexys4ddr",
+ "bloques": [
+  "pines",
+  "teclado_ps2"
+ ],
+ "conexiones": [],
+ "mesa": [],
+ "propios": {
+  "teclado_ps2": {
+   "top": "teclado_ps2",
+   "axi": false,
+   "puertos": [
+    [
+     "clk",
+     "in",
+     1
+    ],
+    [
+     "ps2_clk",
+     "in",
+     1
+    ],
+    [
+     "ps2_data",
+     "in",
+     1
+    ],
+    [
+     "led",
+     "out",
+     16
+    ],
+    [
+     "seg",
+     "out",
+     7
+    ],
+    [
+     "dp",
+     "out",
+     1
+    ],
+    [
+     "an",
+     "out",
+     8
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "teclado_ps2": {
+   "teclado_ps2.vhd": "-- Guía N4: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity teclado_ps2 is\n  port (clk : in std_logic;\n        ps2_clk : in std_logic;\n        ps2_data : in std_logic;\n        led : out std_logic_vector(15 downto 0);\n        seg : out std_logic_vector(6 downto 0);\n        dp : out std_logic;\n        an : out std_logic_vector(7 downto 0));\nend teclado_ps2;\n\narchitecture rtl of teclado_ps2 is\nbegin\n  -- completar\n  led <= (others => '0');\n  seg <= (others => '1');\n  dp <= '1';\n  an <= (others => '1');\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null
+ },
+ "bdir": {},
+ "ins": {
+  "ms": 7,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "teclado": [
+  [
+   2,
+   "1c"
+  ],
+  [
+   3,
+   "f01c"
+  ]
+ ]
+}

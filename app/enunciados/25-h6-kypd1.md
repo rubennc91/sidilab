@@ -6,6 +6,7 @@ codigo: H6
 nivel: Intermedio
 duracion: 1 sesión
 partida: sí
+placas: zybo, nexys4, nexys4ddr
 resumen: Barrido por columnas de un teclado de 16 teclas con 8 hilos.
 ---
 # H6. Teclado matricial
@@ -42,7 +43,7 @@ Pon `col <= "1110";` (solo COL1 a 0) y saca al SSD la cifra de la fila que esté
 
 ### Paso 2. El barrido
 
-1. Haz un contador `k` de 0 a 3 que avance cada `RANURA` ciclos (10 µs: 1 250 ciclos) y pon a 0 la columna `k`.
+1. Haz un contador `k` de 0 a 3 que avance cada `RANURA` ciclos (10 µs: {{1 250|1 000}} ciclos) y pon a 0 la columna `k`.
 2. Sincroniza las filas con dos biestables.
 3. Al final de cada ranura, si alguna fila está a 0, guarda la tecla de esa fila y la columna `k`. Úsala con una tabla de 16 valores: `MAPA(4 * f + k)`.
 

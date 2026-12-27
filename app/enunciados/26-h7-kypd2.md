@@ -6,6 +6,7 @@ codigo: H7
 nivel: Intermedio
 duracion: 1-2 sesiones
 partida: sí
+placas: zybo, nexys4, nexys4ddr
 resumen: Detectar cada tecla una sola vez y componer un número de dos cifras.
 ---
 # H7. Teclear un número

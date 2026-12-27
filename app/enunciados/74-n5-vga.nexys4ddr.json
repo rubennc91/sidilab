@@ -1,0 +1,81 @@
+{
+ "placa": "nexys4ddr",
+ "bloques": [
+  "pines",
+  "vga_barras"
+ ],
+ "conexiones": [],
+ "mesa": [],
+ "propios": {
+  "vga_barras": {
+   "top": "vga_barras",
+   "axi": false,
+   "puertos": [
+    [
+     "clk",
+     "in",
+     1
+    ],
+    [
+     "sw",
+     "in",
+     16
+    ],
+    [
+     "vga_r",
+     "out",
+     4
+    ],
+    [
+     "vga_g",
+     "out",
+     4
+    ],
+    [
+     "vga_b",
+     "out",
+     4
+    ],
+    [
+     "vga_hs",
+     "out",
+     1
+    ],
+    [
+     "vga_vs",
+     "out",
+     1
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "vga_barras": {
+   "vga_barras.vhd": "-- Guía N5: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity vga_barras is\n  port (clk : in std_logic;\n        sw : in std_logic_vector(15 downto 0);\n        vga_r : out std_logic_vector(3 downto 0);\n        vga_g : out std_logic_vector(3 downto 0);\n        vga_b : out std_logic_vector(3 downto 0);\n        vga_hs : out std_logic;\n        vga_vs : out std_logic);\nend vga_barras;\n\narchitecture rtl of vga_barras is\nbegin\n  -- completar\n  vga_r <= (others => '0');\n  vga_g <= (others => '0');\n  vga_b <= (others => '0');\n  vga_hs <= '1';\n  vga_vs <= '1';\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null
+ },
+ "bdir": {},
+ "ins": {
+  "ms": 36,
+  "sw": 25650,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ }
+}

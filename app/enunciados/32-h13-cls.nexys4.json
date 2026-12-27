@@ -1,0 +1,66 @@
+{
+ "bloques": [
+  "pines",
+  "texto"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "cls"
+ ],
+ "propios": {
+  "texto": {
+   "top": "texto",
+   "axi": false,
+   "puertos": [
+    [
+     "ss",
+     "out",
+     1
+    ],
+    [
+     "mosi",
+     "out",
+     1
+    ],
+    [
+     "sck",
+     "out",
+     1
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "texto": {
+   "texto.vhd": "-- Guía H13: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity texto is\n  port (ss : out std_logic;\n        mosi : out std_logic;\n        sck : out std_logic);\nend texto;\n\narchitecture rtl of texto is\nbegin\n  -- completar\n  ss <= '0';\n  mosi <= '0';\n  sck <= '0';\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "cls": "JB.1"
+ },
+ "bdir": {
+  "cls": true
+ },
+ "ins": {
+  "ms": 4,
+  "sw": 5,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "placa": "nexys4"
+}

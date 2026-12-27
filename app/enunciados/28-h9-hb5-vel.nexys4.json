@@ -1,0 +1,69 @@
+{
+ "bloques": [
+  "pines",
+  "velocidad"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "hb5",
+  "8ld"
+ ],
+ "propios": {
+  "velocidad": {
+   "top": "velocidad",
+   "axi": false,
+   "puertos": [
+    [
+     "dir",
+     "out",
+     1
+    ],
+    [
+     "en",
+     "out",
+     1
+    ],
+    [
+     "ld",
+     "out",
+     8
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "velocidad": {
+   "velocidad.vhd": "-- Guía H9: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity velocidad is\n  port (dir : out std_logic;\n        en : out std_logic;\n        ld : out std_logic_vector(7 downto 0));\nend velocidad;\n\narchitecture rtl of velocidad is\nbegin\n  -- completar\n  dir <= '0';\n  en <= '0';\n  ld <= (others => '0');\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "hb5": "JB.1",
+  "8ld": "JC.1"
+ },
+ "bdir": {
+  "hb5": true,
+  "8ld": true
+ },
+ "ins": {
+  "ms": 600,
+  "sw": 8,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "placa": "nexys4"
+}

@@ -31,7 +31,7 @@ SiDiLab funciona en tu equipo: tu código y tus proyectos no salen de él. Solo 
 
 ## Cómo está hecho
 
-- `app/`: la aplicación. `motor.py` genera y simula los diseños (GHDL y Verilator para la PL, GCC ARM y Renode para la PS), `servidor.py` sirve la interfaz web (`app/web/`) solo a la propia máquina.
+- `app/`: la aplicación. `motor.py` genera y simula los diseños (GHDL y Verilator para la PL, GCC ARM y Renode para la PS; en las Nexys, el procesador RISC-V NEORV32 con GCC RISC-V), `servidor.py` sirve la interfaz web (`app/web/`) solo a la propia máquina.
 - `app/enunciados/`: las prácticas y guías en Markdown. Para escribir las tuyas, lee [la guía para el profesorado](app/enunciados/README.md): estructura de cada tipo de enunciado, cabecera, itinerarios y cuestionarios autocorregidos.
 - `Dockerfile`: la imagen de los alumnos (`ghcr.io/rubennc91/sidilab`).
 - `instalador/`: el instalador de Windows. `construye.py` exporta la imagen publicada como distribución WSL y la empaqueta con [Inno Setup](https://jrsoftware.org/isinfo.php) (`sidilab.iss`); `SiDiLab.cmd` es el lanzador y `app/windows/actualiza.py`, el actualizador.
@@ -53,6 +53,8 @@ La imagen y el instalador incluyen, sin modificar, programas de otros autores co
 | GHDL | 4.1.0 | GPL-2.0 o posterior | [github.com/ghdl/ghdl](https://github.com/ghdl/ghdl) |
 | Verilator | 5.020 | LGPL-3.0 o Artistic-2.0 | [github.com/verilator/verilator](https://github.com/verilator/verilator) |
 | GCC ARM (`gcc-arm-none-eabi`), newlib, GDB | 13.2 | GPL-3.0 con excepciones; newlib, BSD y similares | paquetes de Ubuntu 24.04 |
+| GCC RISC-V (`gcc-riscv64-unknown-elf`) y picolibc | 13.2 y 1.8.6 | GPL-3.0 con excepciones; picolibc, BSD y similares | paquetes de Ubuntu 24.04 |
+| NEORV32 (procesador RISC-V: VHDL del núcleo y biblioteca C) | 1.14.0 | BSD-3-Clause | [github.com/stnolting/neorv32](https://github.com/stnolting/neorv32) |
 | Renode | 1.16.0 | MIT | [github.com/renode/renode](https://github.com/renode/renode) |
 | Xilinx embeddedsw (BSP standalone y drivers) | xilinx-v2019.2 | Indicada en cada fichero | [github.com/Xilinx/embeddedsw](https://github.com/Xilinx/embeddedsw) |
 

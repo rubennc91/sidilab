@@ -199,6 +199,34 @@ def interfaz_axi(puertos):
     return None
 
 
+WB_SENALES = ("adr_i", "dat_i", "dat_o", "we_i", "sel_i", "stb_i", "cyc_i", "ack_o", "err_o", "clk_i", "rst_i")
+WB_IMPRESCINDIBLES = {"adr_i", "dat_i", "dat_o", "we_i", "stb_i", "cyc_i", "ack_o"}
+
+
+def interfaz_wb(puertos):
+    """Busca un esclavo Wishbone para el bus externo (XBUS) del NEORV32: wb_adr_i, wb_dat_i, wb_dat_o, wb_we_i, wb_stb_i,
+    wb_cyc_i y wb_ack_o (wb_sel_i, wb_err_o, wb_clk_i y wb_rst_i, si están). El prefijo es el nombre de la interfaz."""
+    grupos = {}
+    for p in puertos:
+        m = re.fullmatch(rf"(\w+?)_({'|'.join(WB_SENALES)})", p["nombre"], re.I)
+        if m:
+            grupos.setdefault(m[1].lower(), {})[m[2].lower()] = p
+    for pre, g in sorted(grupos.items(), key=lambda x: (x[0] != "wb", x[0])):
+        if WB_IMPRESCINDIBLES <= set(g):
+            if g["dat_i"]["ancho"] != 32 or g["dat_o"]["ancho"] != 32:
+                raise ErrorVHDL(f"La interfaz Wishbone {pre.upper()} tiene datos de {g['dat_i']['ancho']} bits; el bus del NEORV32 es de 32 bits")
+            if g["adr_i"]["ancho"] > 16:
+                raise ErrorVHDL(f"La interfaz Wishbone {pre.upper()} usa {g['adr_i']['ancho']} bits de dirección; el máximo es 16 (64 KB)")
+            if "sel_i" in g and g["sel_i"]["ancho"] != 4:
+                raise ErrorVHDL(f"{g['sel_i']['nombre']} tiene que ser de 4 bits (un bit por byte)")
+            for k in ("we_i", "stb_i", "cyc_i", "ack_o", "err_o", "clk_i", "rst_i"):
+                if k in g and g[k]["ancho"] != 1:
+                    raise ErrorVHDL(f"{g[k]['nombre']} tiene que ser de 1 bit")
+            return dict(prefijo=pre, nombre=pre.upper(), ancho_dir=g["adr_i"]["ancho"], senales={k: g[k]["nombre"] for k in g},
+                        propios={g[k]["nombre"].lower() for k in g})
+    return None
+
+
 def nombre_ip(top):
     """Nombre del IP como en Vivado: AXI_ADC_v1_0 -> AXI_ADC."""
     return re.sub(r"_v\d+_\d+$", "", top, flags=re.I)
@@ -223,13 +251,14 @@ def interfaz(fuentes, top=None):
     if e["error"]:
         raise e["error"]
     axi = interfaz_axi(e["puertos"])
-    usuario = [p for p in e["puertos"] if not (axi and p["nombre"].lower() in axi["propios"])]
+    wb = None if axi else interfaz_wb(e["puertos"])
+    usuario = [p for p in e["puertos"] if not (axi and p["nombre"].lower() in axi["propios"]) and not (wb and p["nombre"].lower() in wb["propios"])]
     for p in usuario:
         if p["dir"] == "inout" and (p["ancho"] != 1 or p["tipo"] != "std_logic"):
             raise ErrorVHDL(f"{e['nombre']}: el puerto {p['nombre']} es inout de {p['ancho']} bits; SiDiLab admite puertos bidireccionales de tipo std_logic (por ejemplo, el SDA del I²C)", e["fichero"], e["linea"])
         if p["ancho"] > 32:
             raise ErrorVHDL(f"{e['nombre']}: el puerto {p['nombre']} tiene {p['ancho']} bits; el máximo es 32", e["fichero"], e["linea"])
-    return dict(top=e["nombre"], ip=nombre_ip(e["nombre"]), fichero=e["fichero"], axi=axi, puertos=usuario,
+    return dict(top=e["nombre"], ip=nombre_ip(e["nombre"]), fichero=e["fichero"], axi=axi, wb=wb, puertos=usuario,
                 registros=2 ** (axi["ancho_dir"] - 2) if axi else 0)
 
 

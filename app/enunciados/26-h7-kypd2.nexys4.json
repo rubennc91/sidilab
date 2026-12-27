@@ -1,0 +1,79 @@
+{
+ "bloques": [
+  "pines",
+  "numero"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "kypd",
+  "ssd"
+ ],
+ "propios": {
+  "numero": {
+   "top": "numero",
+   "axi": false,
+   "puertos": [
+    [
+     "col",
+     "out",
+     4
+    ],
+    [
+     "seg",
+     "out",
+     7
+    ],
+    [
+     "c",
+     "out",
+     1
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "numero": {
+   "numero.vhd": "-- Guía H7: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity numero is\n  port (col : out std_logic_vector(3 downto 0);\n        seg : out std_logic_vector(6 downto 0);\n        c : out std_logic);\nend numero;\n\narchitecture rtl of numero is\nbegin\n  -- completar\n  col <= (others => '0');\n  seg <= (others => '0');\n  c <= '0';\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "kypd": "JC.1",
+  "ssd": "JD.1"
+ },
+ "bdir": {
+  "kypd": true,
+  "ssd": true
+ },
+ "ins": {
+  "ms": 5,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ],
+  "kypd": {
+   "4": [
+    1,
+    1.8
+   ],
+   "2": [
+    3,
+    3.8
+   ]
+  }
+ },
+ "placa": "nexys4"
+}

@@ -1,0 +1,71 @@
+{
+ "placa": "nexys4",
+ "bloques": [
+  "pines",
+  "escala"
+ ],
+ "conexiones": [],
+ "mesa": [],
+ "propios": {
+  "escala": {
+   "top": "escala",
+   "axi": false,
+   "puertos": [
+    [
+     "clk",
+     "in",
+     1
+    ],
+    [
+     "sw",
+     "in",
+     3
+    ],
+    [
+     "aud_pwm",
+     "out",
+     1
+    ],
+    [
+     "aud_sd",
+     "out",
+     1
+    ],
+    [
+     "led",
+     "out",
+     8
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "escala": {
+   "escala.vhd": "-- Guía N8: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity escala is\n  port (clk : in std_logic;\n        sw : in std_logic_vector(2 downto 0);\n        aud_pwm : out std_logic;\n        aud_sd : out std_logic;\n        led : out std_logic_vector(7 downto 0));\nend escala;\n\narchitecture rtl of escala is\nbegin\n  -- completar\n  aud_pwm <= '0';\n  aud_sd <= '0';\n  led <= (others => '0');\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null
+ },
+ "bdir": {},
+ "ins": {
+  "ms": 10,
+  "sw": 5,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ }
+}

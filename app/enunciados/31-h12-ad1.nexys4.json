@@ -1,0 +1,78 @@
+{
+ "bloques": [
+  "pines",
+  "adc_lee"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "8ld"
+ ],
+ "propios": {
+  "adc_lee": {
+   "top": "adc_lee",
+   "axi": false,
+   "puertos": [
+    [
+     "cs",
+     "out",
+     1
+    ],
+    [
+     "sclk",
+     "out",
+     1
+    ],
+    [
+     "ld",
+     "out",
+     8
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "adc_lee": {
+   "adc_lee.vhd": "-- Guía H12: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity adc_lee is\n  port (cs : out std_logic;\n        sclk : out std_logic;\n        ld : out std_logic_vector(7 downto 0));\nend adc_lee;\n\narchitecture rtl of adc_lee is\nbegin\n  -- completar\n  cs <= '0';\n  sclk <= '0';\n  ld <= (others => '0');\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": "JA.1",
+  "da2": null,
+  "g1": "ad1.A0",
+  "gm1": "ad1.G3",
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "8ld": "JC.1",
+  "g2": "ad1.A1",
+  "gm2": "ad1.G3"
+ },
+ "bdir": {
+  "8ld": true
+ },
+ "ins": {
+  "ms": 0.5,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ],
+  "gen": [
+   {
+    "forma": "continua",
+    "offset": 1.0
+   },
+   {
+    "forma": "continua",
+    "offset": 2.0
+   }
+  ]
+ },
+ "placa": "nexys4"
+}

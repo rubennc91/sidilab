@@ -6,6 +6,7 @@ codigo: H11
 nivel: Intermedio
 duracion: 1 sesión
 partida: sí
+placas: zybo, nexys4, nexys4ddr
 resumen: Generador de funciones: diente de sierra, triangular y frecuencia de muestreo.
 ---
 # H11. Generar ondas

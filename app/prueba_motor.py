@@ -345,14 +345,16 @@ if __name__ == "__main__":
     # (soluciones/guias/<id>: sus .vhd, main.c y zybo.xdc), y lo que promete el enunciado.
     import json, importlib.util
     _sp = importlib.util.spec_from_file_location("partidas", motor.AQUI / "soluciones" / "guias" / "partidas.py"); PG = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(PG)
-    def guia(gid, **ins):
-        g = json.loads((motor.AQUI / "enunciados" / f"{gid}.json").read_text(encoding="utf-8")); d = motor.AQUI / "soluciones" / "guias" / gid
+    def guia(gid, placa="zybo", **ins):
+        """En la Nexys: enunciados/<id>.<placa>.json, la solución de soluciones/guias/<id>/nexys/ y <placa>.xdc."""
+        g = json.loads((motor.AQUI / "enunciados" / (f"{gid}.json" if placa == "zybo" else f"{gid}.{placa}.json")).read_text(encoding="utf-8")); d = motor.AQUI / "soluciones" / "guias" / gid
         fu = {k: dict(v) for k, v in g["fuentes"].items()}
         for b in g.get("propios", {}):
-            fu[b] = {x.name: x.read_text(encoding="utf-8") for x in d.glob("*.vhd")}
-        if (d / "main.c").exists(): fu["ps7"] = {"main.c": (d / "main.c").read_text(encoding="utf-8")}
-        fu["pines"] = {"zybo.xdc": (d / "zybo.xdc").read_text(encoding="utf-8")}
-        return dict(bloques=g["bloques"], propios={b: {} for b in g.get("propios", {})}, fuentes=fu, conexiones=g["conexiones"], banco=g["banco"], instrumentos={**g["ins"], **ins})
+            fu[b] = {x.name: x.read_text(encoding="utf-8") for x in (d / "nexys" if placa != "zybo" and (d / "nexys").is_dir() else d).glob("*.vhd")}
+        if (d / "main.c").exists(): fu["neorv32" if "neorv32" in g["bloques"] else "ps7"] = {"main.c": (d / "main.c").read_text(encoding="utf-8")}
+        fu["pines"] = {f"{placa}.xdc": (d / f"{placa}.xdc").read_text(encoding="utf-8")}
+        return dict(placa=g.get("placa", "zybo"), bloques=g["bloques"], propios={b: {} for b in g.get("propios", {})}, fuentes=fu, conexiones=g["conexiones"], banco=g["banco"], instrumentos={**g["ins"], **ins},
+                    **{k: g[k] for k in ("uart_rx", "teclado") if k in g})
     def bus(r, n, w, k=-1):
         s_ = r["trazas"]["senales"]; return sum((r["trazas"]["digital"][k][1] >> s_.index(f"{n}{i}") & 1) << i for i in range(w))
     SEG7 = {0x3F: 0, 0x06: 1, 0x5B: 2, 0x4F: 3, 0x66: 4, 0x6D: 5, 0x7D: 6, 0x07: 7, 0x7F: 8, 0x6F: 9, 0x77: 10, 0x7C: 11, 0x39: 12, 0x5E: 13, 0x79: 14, 0x71: 15}
@@ -372,47 +374,122 @@ if __name__ == "__main__":
     p1["fuentes"]["luces"] = {"luces.vhd": "library ieee;\nuse ieee.std_logic_1164.all;\nentity luces is\n  port (ld : out std_logic_vector(7 downto 0));\nend luces;\narchitecture rtl of luces is\nbegin\n  ld <= \"10100101\";\nend rtl;\n"}
     r = corre("guía H1, paso 1 sin reloj", p1); ok(r, bus(r, "ld", 8) == 0xA5)
     print("    guía H1 (8LD): contador 20 a 2,05 ms; vaivén LD7 a 0,75 ms y LD0 a 1,45 ms; paso 1 sin reloj")
-    h2 = guia("21-h2-entradas")
-    r = corre("guía H2, antirrebote", h2); ok(r, bus(r, "ld", 8) == 0x11, hex(bus(r, "ld", 8)))
-    sin = guia("21-h2-entradas"); sin["fuentes"]["entradas"]["entradas.vhd"] = sin["fuentes"]["entradas"]["entradas.vhd"].replace("ESTABLE : natural := 62_500", "ESTABLE : natural := 1")
-    r = corre("guía H2, sin antirrebote", sin); n_reb = bus(r, "ld", 8) & 15; ok(r, n_reb > 1, n_reb)
-    print(f"    guía H2 (SWT y BTN): 1 pulsación con antirrebote; sin él cuenta {n_reb}; Pmod BTN 1")
-    h3 = guia("22-h3-ssd1")
-    r = corre("guía H3", h3); ok(r, ssd(r) == {1: 5}, ssd(r))
-    r = corre("guía H3, BTN0", {**h3, "instrumentos": {**h3["instrumentos"], "sw": 10, "btn": [[0, 2], None, None, None]}}); ok(r, ssd(r, 1) == {0: 10}, ssd(r))
-    h4 = guia("23-h4-ssd2")
-    r = corre("guía H4", {**h4, "instrumentos": {**h4["instrumentos"], "ms": 12.25}}); ok(r, ssd(r) == {1: 2, 0: 4}, ssd(r))
-    print("    guía H3 (un dígito): 5 con C = 1 y A con C = 0; guía H4 (dos dígitos): 24 a 12,25 ms")
-    def con(p, **ins): return {**p, "instrumentos": {**p["instrumentos"], **ins}}
-    h5 = guia("24-h5-enc")
-    r = corre("guía H5, horario", h5); ok(r, bus(r, "ld", 8) == 5, bus(r, "ld", 8))
-    r = corre("guía H5, antihorario con SWT", con(h5, enc=dict(giro=[1, 9, -3], btn=None, sw=1))); ok(r, bus(r, "ld", 8) == 256 - 12, bus(r, "ld", 8))
-    r = corre("guía H5, BTN a cero", con(h5, enc=dict(giro=[1, 5, 5], btn=[6, 7], sw=0))); ok(r, bus(r, "ld", 8) == 0, bus(r, "ld", 8))
-    print("    guía H5 (ENC): +5, -12 con SWT y 0 con el pulsador")
-    r = corre("guía H6", guia("25-h6-kypd1")); ok(r, ssd(r) == {1: 5}, ssd(r))
-    r = corre("guía H6, tecla E", con(guia("25-h6-kypd1"), kypd={"E": [1, 2.5]})); ok(r, ssd(r) == {1: 14}, ssd(r))
-    r = corre("guía H7", guia("26-h7-kypd2")); ok(r, ssd(r) == {1: 4, 0: 2}, ssd(r))
-    print("    guía H6 (KYPD): 5 y E; guía H7: «42» tecleado")
-    h8 = guia("27-h8-hb5-pwm")
-    r = corre("guía H8", h8); mt = r["trazas"]["motor"]; ok(r, 255 < mt[-1][1] < 275 and not any("DIR" in m["texto"] for m in r["mensajes"]), mt[-1])
-    r = corre("guía H8, invierte", con(h8, btn=[[150, 300], None, None, None])); ok(r, r["trazas"]["motor"][-1][1] < -200 and not any("DIR" in m["texto"] for m in r["mensajes"]), r["trazas"]["motor"][-1])
-    r = corre("guía H9", guia("28-h9-hb5-vel")); v9 = bus(r, "ld", 8); ok(r, 22 <= v9 <= 26, v9, r["trazas"]["motor"][-1])
-    print(f"    guía H8 (HB5 PWM): {mt[-1][1]:.0f} rpm e invierte sin avisos; guía H9: {v9} pulsos en 0,1 s con consigna 24, {r['trazas']['motor'][-1][1]:.0f} rpm")
-    r = corre("guía H10", guia("29-h10-da2-fijo")); da = r["trazas"]["dac"][-1]; ok(r, abs(da[1] - 1.65) < 0.02 and abs(da[2] - 1.65) < 0.02 and not any("DA2" in m["texto"] for m in r["mensajes"]), da, r["mensajes"])
-    r = corre("guía H11", guia("30-h11-da2-ondas")); oa = [x[1] for x in r["trazas"]["dac"][20:]]; ob = [x[2] for x in r["trazas"]["dac"][20:]]
-    ok(r, max(oa) > 3.1 and min(oa) < 0.1 and max(ob) > 3.1 and min(ob) < 0.2 and not any("DA2" in m["texto"] for m in r["mensajes"]), (max(oa), min(oa), max(ob), min(ob)), r["mensajes"])
-    h12 = guia("31-h12-ad1")
-    r = corre("guía H12, A0", h12); a0 = bus(r, "ld", 8); ok(r, abs(a0 - 77) <= 1 and not any("AD1" in m["texto"] for m in r["mensajes"]), a0, r["mensajes"])
-    r = corre("guía H12, A1", con(h12, sw=1)); a1 = bus(r, "ld", 8); ok(r, abs(a1 - 155) <= 1, a1)
-    print(f"    guía H10 (DA2): {da[1]:.3f} V con SW = 8; guía H11: sierra y triángulo; guía H12 (AD1): {a0} y {a1} con 1 y 2 V")
-    r = corre("guía H13", guia("32-h13-cls")); cl = r["trazas"]["cls"]; ok(r, cl and cl[-1][2:] == ["Hola, SiDiLab   ", "SW = 0101       "] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
-    def filas(r):
-        ol = r["trazas"]["oled"]; return ol, [bin(int(ol[-1][2][y * 32:(y + 1) * 32], 16))[2:].zfill(128) for y in range(32)]
-    r = corre("guía H14", guia("33-h14-oled1")); ol, fi = filas(r)
-    ok(r, ol[-1][1] & 1 and all(f == "1" * 128 for f in fi) and r["protocolo"]["OLED"]["tramas"] == 13 and not any("OLED" in m["texto"] for m in r["mensajes"]), ol[-1][:2], r["mensajes"])
-    r = corre("guía H15", guia("34-h15-oled2")); ol, fi = filas(r)
-    ok(r, ol[-1][1] & 1 and all(f == "1" * 32 + "0" * 64 + "1" * 32 for f in fi) and r["protocolo"]["OLED"]["tramas"] == 20 + 512 and not any("OLED" in m["texto"] for m in r["mensajes"]), fi[0], r["mensajes"])
-    print("    guía H13 (CLS): saludo y SW; guía H14 (OLED): todo encendido; guía H15: franjas 1 y 4 con SW = 1001")
+    # Las guías de PL en la Nexys 4 y la Nexys 4 DDR: mismo resultado con el reloj de 100 MHz y el XDC de cada placa
+    for pl in ("nexys4", "nexys4ddr"):
+        hn = guia("20-h1-8ld", pl)
+        r = corre(f"guía H1 en {pl}, contador", {**hn, "instrumentos": {**hn["instrumentos"], "ms": 2.05, "sw": 0}}); ok(r, bus(r, "ld", 8) == 20 and not any(m["nivel"] == "aviso" for m in r["mensajes"]), bus(r, "ld", 8), r["mensajes"])
+        r = corre(f"guía H1 en {pl}, vaivén", {**hn, "instrumentos": {**hn["instrumentos"], "ms": 0.75, "sw": 1}}); ok(r, bus(r, "ld", 8) == 128, bus(r, "ld", 8))
+    print("    guía H1 en la Nexys 4 y la Nexys 4 DDR: contador 20 a 2,05 ms y LD7 a 0,75 ms")
+    # Guías H2-H15 en las tres placas: en la Nexys, su proyecto de partida, la solución de nexys/ (100 MHz) y su XDC
+    for PLX in ("zybo", "nexys4", "nexys4ddr"):
+        SUF = "" if PLX == "zybo" else f"[{PLX}] "
+        def BT(*b, n=4 if PLX == "zybo" else PG.BTN_N[PLX]): return list(b) + [None] * (n - len(b))
+        h2 = guia("21-h2-entradas", PLX)
+        r = corre(SUF + "guía H2, antirrebote", h2); ok(r, bus(r, "ld", 8) == 0x11, hex(bus(r, "ld", 8)))
+        sin = guia("21-h2-entradas", PLX); sin["fuentes"]["entradas"]["entradas.vhd"] = re.sub(r"ESTABLE : natural := [0-9_]+", "ESTABLE : natural := 1", sin["fuentes"]["entradas"]["entradas.vhd"])
+        r = corre(SUF + "guía H2, sin antirrebote", sin); n_reb = bus(r, "ld", 8) & 15; ok(r, n_reb > 1, n_reb)
+        print(f"    {SUF}guía H2 (SWT y BTN): 1 pulsación con antirrebote; sin él cuenta {n_reb}; Pmod BTN 1")
+        h3 = guia("22-h3-ssd1", PLX)
+        r = corre(SUF + "guía H3", h3); ok(r, ssd(r) == {1: 5}, ssd(r))
+        r = corre(SUF + "guía H3, BTN0", {**h3, "instrumentos": {**h3["instrumentos"], "sw": 10, "btn": BT([0, 2])}}); ok(r, ssd(r, 1) == {0: 10}, ssd(r))
+        h4 = guia("23-h4-ssd2", PLX)
+        r = corre(SUF + "guía H4", {**h4, "instrumentos": {**h4["instrumentos"], "ms": 12.25}}); ok(r, ssd(r) == {1: 2, 0: 4}, ssd(r))
+        print(f"    {SUF}guía H3 (un dígito): 5 con C = 1 y A con C = 0; guía H4 (dos dígitos): 24 a 12,25 ms")
+        def con(p, **ins): return {**p, "instrumentos": {**p["instrumentos"], **ins}}
+        h5 = guia("24-h5-enc", PLX)
+        r = corre(SUF + "guía H5, horario", h5); ok(r, bus(r, "ld", 8) == 5, bus(r, "ld", 8))
+        r = corre(SUF + "guía H5, antihorario con SWT", con(h5, enc=dict(giro=[1, 9, -3], btn=None, sw=1))); ok(r, bus(r, "ld", 8) == 256 - 12, bus(r, "ld", 8))
+        r = corre(SUF + "guía H5, BTN a cero", con(h5, enc=dict(giro=[1, 5, 5], btn=[6, 7], sw=0))); ok(r, bus(r, "ld", 8) == 0, bus(r, "ld", 8))
+        print(f"    {SUF}guía H5 (ENC): +5, -12 con SWT y 0 con el pulsador")
+        r = corre(SUF + "guía H6", guia("25-h6-kypd1", PLX)); ok(r, ssd(r) == {1: 5}, ssd(r))
+        r = corre(SUF + "guía H6, tecla E", con(guia("25-h6-kypd1", PLX), kypd={"E": [1, 2.5]})); ok(r, ssd(r) == {1: 14}, ssd(r))
+        r = corre(SUF + "guía H7", guia("26-h7-kypd2", PLX)); ok(r, ssd(r) == {1: 4, 0: 2}, ssd(r))
+        print(f"    {SUF}guía H6 (KYPD): 5 y E; guía H7: «42» tecleado")
+        h8 = guia("27-h8-hb5-pwm", PLX)
+        r = corre(SUF + "guía H8", h8); mt = r["trazas"]["motor"]; ok(r, 255 < mt[-1][1] < 275 and not any("DIR" in m["texto"] for m in r["mensajes"]), mt[-1])
+        r = corre(SUF + "guía H8, invierte", con(h8, btn=BT([150, 300]))); ok(r, r["trazas"]["motor"][-1][1] < -200 and not any("DIR" in m["texto"] for m in r["mensajes"]), r["trazas"]["motor"][-1])
+        r = corre(SUF + "guía H9", guia("28-h9-hb5-vel", PLX)); v9 = bus(r, "ld", 8); ok(r, 22 <= v9 <= 26, v9, r["trazas"]["motor"][-1])
+        print(f"    {SUF}guía H8 (HB5 PWM): {mt[-1][1]:.0f} rpm e invierte sin avisos; guía H9: {v9} pulsos en 0,1 s con consigna 24, {r['trazas']['motor'][-1][1]:.0f} rpm")
+        r = corre(SUF + "guía H10", guia("29-h10-da2-fijo", PLX)); da = r["trazas"]["dac"][-1]; ok(r, abs(da[1] - 1.65) < 0.02 and abs(da[2] - 1.65) < 0.02 and not any("DA2" in m["texto"] for m in r["mensajes"]), da, r["mensajes"])
+        r = corre(SUF + "guía H11", guia("30-h11-da2-ondas", PLX)); oa = [x[1] for x in r["trazas"]["dac"][20:]]; ob = [x[2] for x in r["trazas"]["dac"][20:]]
+        ok(r, max(oa) > 3.1 and min(oa) < 0.1 and max(ob) > 3.1 and min(ob) < 0.2 and not any("DA2" in m["texto"] for m in r["mensajes"]), (max(oa), min(oa), max(ob), min(ob)), r["mensajes"])
+        h12 = guia("31-h12-ad1", PLX)
+        r = corre(SUF + "guía H12, A0", h12); a0 = bus(r, "ld", 8); ok(r, abs(a0 - 77) <= 1 and not any("AD1" in m["texto"] for m in r["mensajes"]), a0, r["mensajes"])
+        r = corre(SUF + "guía H12, A1", con(h12, sw=1)); a1 = bus(r, "ld", 8); ok(r, abs(a1 - 155) <= 1, a1)
+        print(f"    {SUF}guía H10 (DA2): {da[1]:.3f} V con SW = 8; guía H11: sierra y triángulo; guía H12 (AD1): {a0} y {a1} con 1 y 2 V")
+        r = corre(SUF + "guía H13", guia("32-h13-cls", PLX)); cl = r["trazas"]["cls"]; ok(r, cl and cl[-1][2:] == ["Hola, SiDiLab   ", "SW = 0101       "] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
+        def filas(r):
+            ol = r["trazas"]["oled"]; return ol, [bin(int(ol[-1][2][y * 32:(y + 1) * 32], 16))[2:].zfill(128) for y in range(32)]
+        r = corre(SUF + "guía H14", guia("33-h14-oled1", PLX)); ol, fi = filas(r)
+        ok(r, ol[-1][1] & 1 and all(f == "1" * 128 for f in fi) and r["protocolo"]["OLED"]["tramas"] == 13 and not any("OLED" in m["texto"] for m in r["mensajes"]), ol[-1][:2], r["mensajes"])
+        r = corre(SUF + "guía H15", guia("34-h15-oled2", PLX)); ol, fi = filas(r)
+        ok(r, ol[-1][1] & 1 and all(f == "1" * 32 + "0" * 64 + "1" * 32 for f in fi) and r["protocolo"]["OLED"]["tramas"] == 20 + 512 and not any("OLED" in m["texto"] for m in r["mensajes"]), fi[0], r["mensajes"])
+        print(f"    {SUF}guía H13 (CLS): saludo y SW; guía H14 (OLED): todo encendido; guía H15: franjas 1 y 4 con SW = 1001")
+    # Itinerario de la Nexys (N1-N8), en la Nexys 4 y la Nexys 4 DDR: lo que promete cada enunciado
+    def png_px(T):
+        im = base64.b64decode(T["vga"][-1][1].split(",", 1)[1]); i, dat = 8, b""
+        while i < len(im):
+            n = int.from_bytes(im[i:i + 4], "big"); dat += im[i + 8:i + 8 + n] if im[i + 4:i + 8] == b"IDAT" else b""; i += 12 + n
+        raw = zlib.decompress(dat); return lambda x, y: tuple(raw[y * 1921 + 1 + x * 3:y * 1921 + 4 + x * 3])
+    def tono(r, desde=1e-3):
+        v = r["trazas"]["audio"]["v"][int(desde * 48000):]; m = sum(v) / len(v)
+        cr = [i for i in range(1, len(v)) if v[i - 1] < m <= v[i]]
+        return (len(cr) - 1) / ((cr[-1] - cr[0]) / 48000) if len(cr) > 2 else 0, max(v) - m
+    sin_aviso = lambda r: not any(m["nivel"] in ("aviso", "error") for m in r["mensajes"])
+    C = CIFRA
+    for pl in ("nexys4", "nexys4ddr"):
+        S = f"[{pl}] "
+        n1 = guia("70-n1-display8", pl)
+        r = corre(S + "guía N1", n1); ok(r, r["trazas"]["seg7"][-1][1:] in ([C[3], C[0xC], C[5], C[0xA], C[k] | 0x80, C[0], C[0], C[0]] for k in (5, 6)) and sin_aviso(r), r["trazas"]["seg7"][-1], r["mensajes"])
+        r = corre(S + "guía N1, BTNC", con(n1, btn=[[3, 7]] + [None] * 5)); ok(r, r["trazas"]["seg7"][-1][5:] == [C[0] | 0x80, C[0], C[0], C[0]], r["trazas"]["seg7"][-1])
+        r = corre(S + "guía N2", guia("71-n2-uart-tx", pl)); ok(r, r["uart"].replace("\r", "") == "Hola, SiDiLab\nA5\n" and r["protocolo"]["UART"]["errores"] == 0 and sin_aviso(r), repr(r["uart"]), r["protocolo"].get("UART"))
+        r = corre(S + "guía N3", guia("72-n3-uart-rx", pl)); sg = r["trazas"]["seg7"][-1]
+        ok(r, r["uart"] == "HOLA" and r["trazas"]["leds"][-1][1] & 0xFF == 0x61 and sg[1:3] == [C[1], C[6]] and sg[5] == C[4] and sin_aviso(r), repr(r["uart"]), sg, r["mensajes"])
+        n4 = guia("73-n4-ps2", pl)
+        r = corre(S + "guía N4", n4); sg = r["trazas"]["seg7"][-1]; ld = r["trazas"]["leds"][-1][1]
+        ok(r, sg[1:7] == [C[0xC], C[1], C[0], C[0xF], C[0xC], C[1]] and ld & 0xC0FF == 0x1C and sin_aviso(r), sg, hex(ld), r["mensajes"])
+        r = corre(S + "guía N4, tecla pulsada", con(n4, ms=3.5)); ld = r["trazas"]["leds"][-1][1]; ok(r, ld & 0xC0FF == 0x401C, hex(ld))
+        r = corre(S + "guía N5", guia("74-n5-vga", pl)); px = png_px(r["trazas"])
+        ok(r, r["protocolo"]["VGA"]["lineas"] == 525 and [px(40, 240), px(120, 240), px(132, 132), px(132, 200), px(600, 240)] == [(255, 255, 255), (255, 255, 0), (0, 0, 0), (255, 255, 0), (0, 0, 0)] and sin_aviso(r),
+           [px(40, 240), px(120, 240), px(132, 132), px(132, 200)], r["mensajes"])
+        n6 = guia("75-n6-acl", pl)
+        r = corre(S + "guía N6", n6); ok(r, r["trazas"]["seg7"][-1][1:] == [C[4], C[3], C[0xF], C[0xE], C[0xF], C[1], C[0xD], C[0xA]] and r["trazas"]["leds"][-1][1] & 0xFFFF == 1 << 11 and sin_aviso(r), r["trazas"]["seg7"][-1], r["trazas"]["leds"][-1], r["mensajes"])
+        r = corre(S + "guía N6, inclinada a la izquierda", con(n6, sens=dict(x=-30, y=0, temp=25))); ok(r, r["trazas"]["leds"][-1][1] & 0xFFFF == 1 << 4, r["trazas"]["leds"][-1])   # X = -32 (0xE0): LD4
+        r = corre(S + "guía N7", guia("76-n7-temp", pl)); ok(r, r["trazas"]["seg7"][-1][1:6] == [C[0xC], C[0], C[5] | 0x80, C[2], 0] and sin_aviso(r), r["trazas"]["seg7"][-1], r["mensajes"])
+        n8 = guia("77-n8-audio", pl)
+        for sw, fe in ((5, 440), (7, 523), (2, 330)):
+            r = corre(S + f"guía N8, SW = {sw}", con(n8, sw=sw)); f_, am = tono(r); ok(r, abs(f_ - fe) < fe * 0.03 and abs(am - 1.55) < 0.2 and r["trazas"]["leds"][-1][1] & 0xFF == 1 << sw and sin_aviso(r), f_, am, r["mensajes"])
+        print(f"    {S}itinerario de la Nexys: N1 display, N2 y N3 UART, N4 PS/2, N5 VGA, N6 acelerómetro, N7 temperatura y N8 escala musical")
+        # Procesador RISC-V NEORV32 (fase N6): «Hola» por el UART, GPIO a los LEDs y un periférico Wishbone propio en el XBUS
+        EJ = motor.AQUI / "soluciones/ejemplos/neorv32"; ej = lambda f: (EJ / f).read_text(encoding="utf-8")
+        rv = dict(placa=pl, bloques=["neorv32", "pines", "display"], propios={"display": {}}, conexiones=[["neorv32.XBUS", "display.WB"]],
+                  fuentes={"neorv32": {"main.c": ej("main.c")}, "display": {"display_wb.vhd": ej("display_wb.vhd")}, "pines": {f"{pl}.xdc": ej(f"{pl}.xdc")}},
+                  instrumentos=dict(sw=0xA5C3, ms=8))
+        t0 = time.time(); r = corre(S + "NEORV32: hola y periférico Wishbone", rv); sg = r["trazas"]["seg7"][-1]
+        ok(r, r["uart"].startswith("Hola desde el NEORV32\nSW = a5c3, ") and r["trazas"]["leds"][-1][1] == 0xA5C3 and sg[1:5] == [C[3], C[0xC], C[5], C[0xA]] and sg[5] & 0x80
+           and not any(m["nivel"] in ("aviso", "error") for m in r["mensajes"]), repr(r["uart"]), sg, r["mensajes"])
+        t0 = time.time(); r = corre(S + "NEORV32: solo cambia el C", {**rv, "fuentes": {**rv["fuentes"], "neorv32": {"main.c": ej("main.c").replace("desde el", "otra vez desde el")}}})
+        ok(r, r["uart"].startswith("Hola otra vez desde el NEORV32") and time.time() - t0 < 10, repr(r["uart"]), time.time() - t0)     # el modelo no se reconstruye
+        eco = dict(rv, uart_rx=dict(texto="sidi", ms=1), instrumentos=dict(sw=0, ms=3), fuentes={**rv["fuentes"], "neorv32": {"main.c": "#include <stdio.h>\n#include <ctype.h>\n"
+                   "int main(void) {\n  puts(\"listo\");\n  for (;;) putchar(toupper(getchar()));\n}\n"}})
+        r = corre(S + "NEORV32: eco del terminal", eco); ok(r, r["uart"] == "listo\nSIDI", repr(r["uart"]))
+        r = corre(S + "NEORV32: error de C", {**rv, "fuentes": {**rv["fuentes"], "neorv32": {"main.c": "int main(void) {\n  return x;\n}\n"}}})
+        assert not r["ok"] and any(m["origen"] == "C" and m.get("fichero") == "main.c" and m.get("linea") == 2 for m in r["mensajes"]), r["mensajes"]
+        r = corre(S + "NEORV32: programa demasiado grande", {**rv, "fuentes": {**rv["fuentes"], "neorv32": {"main.c": "volatile const char t[40000] = {1};\nint main(void) { return t[5]; }\n"}}})
+        assert not r["ok"] and any("no cabe" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+        r = corre(S + "NEORV32: Wishbone sin unir", {**rv, "conexiones": []}); assert not r["ok"] and any("XBUS" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+        r = corre(S + "NEORV32: demasiado largo", {**rv, "instrumentos": dict(sw=0, ms=600)}); assert not r["ok"] and any("500 ms" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+        print(f"    {S}NEORV32: hola, LEDs, periférico Wishbone en el display, eco del terminal y errores")
+        # Guías N9 (C en el NEORV32) y N10 (periférico Wishbone propio); los proyectos de partida compilan tal cual
+        for gid in ("78-n9-riscv", "79-n10-wishbone"):
+            g = json.loads((motor.AQUI / "enunciados" / f"{gid}.{pl}.json").read_text(encoding="utf-8"))
+            r = corre(S + f"partida de {gid}", dict(placa=pl, bloques=g["bloques"], propios={b: {} for b in g["propios"]}, fuentes=g["fuentes"], conexiones=g["conexiones"], banco=g["banco"], instrumentos=g["ins"]))
+            ok(r, not any(m["nivel"] == "error" for m in r["mensajes"]), r["mensajes"])
+        r = corre(S + "guía N9", guia("78-n9-riscv", pl)); ld = r["trazas"]["leds"][-1][1]
+        ok(r, r["uart"] == "Hola desde el NEORV32\nt = 1 ms\nt = 2 ms\nt = 3 ms\nRISCV" and ld & 0xFF == 0xA5 and ld >> 8 in (5, 6) and sin_aviso(r), repr(r["uart"]), hex(ld), r["mensajes"])
+        r = corre(S + "guía N10", guia("79-n10-wishbone", pl)); sg = r["trazas"]["seg7"][-1]
+        ok(r, r["uart"] == "VALOR = 1234abcd\n" and sg[1:5] == [C[0xC], C[6], C[0xB], C[2]] and sg[5] in (C[5] | 0x80, C[6] | 0x80, C[7] | 0x80) and sin_aviso(r), repr(r["uart"]), sg, r["mensajes"])
+        print(f"    {S}guías N9 (C en el NEORV32: GPIO, CLINT y eco) y N10 (periférico Wishbone propio en el display)")
     # Itinerario de software: el AXI GPIO cerrado; las salidas son gpio_o0..7 y las entradas gpio_i0..7
     def cambios(r, n):
         s_ = r["trazas"]["senales"]; k = s_.index(n); out, ant = [], None

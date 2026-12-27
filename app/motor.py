@@ -8,6 +8,7 @@ AQUI = Path(__file__).resolve().parent
 CACHE = Path(os.environ.get("SIDILAB_CACHE", AQUI / ".cache"))
 RENODE = Path(os.environ.get("RENODE", "/opt/renode"))
 ESW = Path(os.environ.get("EMBEDDEDSW", "/opt/embeddedsw"))
+NEORV32 = Path(os.environ.get("NEORV32", "/opt/neorv32"))      # NEORV32 v1.14.0 (BSD-3-Clause): fuentes VHDL y biblioteca C
 FCLK = 50_000_000
 MS_MAX = 1000.0       # duración máxima de un tramo; con Renode (la PS habla con la PL o usa el terminal), MS_RENODE
 MS_RENODE = 10.0
@@ -27,7 +28,16 @@ IPS = {
     "axi_gpio": dict(base=0x43C30000, irq=True, ficheros=["axi_gpio.vhd"], conector="GPIO", cerrado=True, dir=9,
                      puertos=[("gpio_o", "out", 8), ("gpio_i", "in", 8)]),
 }
-BLOQUES = {"ps7", "pines", *IPS}
+# Procesador RISC-V NEORV32 (fase N6), para las placas sin procesador (y la Zybo sin el ZYNQ7): se dibuja y se conecta
+# como un componente propio con estos puertos, más XBUS (Wishbone) hacia los periféricos del alumno. Su VHDL es cerrado
+# (modulos/cerrados/sidilab_neorv32.vhd sobre las fuentes de NEORV32) y su programa, el C del bloque, se carga al simular.
+CPU = "neorv32"
+CPU_IFZ = dict(top="sidilab_neorv32", ip="NEORV32", axi=None, wb=None, xbus=True, puertos=[dict(nombre="clk", dir="in", ancho=1, tipo="std_logic"),
+    dict(nombre="gpio_o", dir="out", ancho=16, tipo="std_logic_vector"), dict(nombre="gpio_i", dir="in", ancho=16, tipo="std_logic_vector"),
+    dict(nombre="uart0_txd", dir="out", ancho=1, tipo="std_logic"), dict(nombre="uart0_rxd", dir="in", ancho=1, tipo="std_logic")])
+XBUS_BASE = 0x90000000    # los periféricos del XBUS, en bloques de 64 KB desde aquí (fuera de la IMEM, la DMEM y la E/S del NEORV32)
+MS_CPU = 500.0            # con el NEORV32 la simulación va a 1-1,5 millones de ciclos por segundo
+BLOQUES = {"ps7", "pines", CPU, *IPS}
 # Conexiones admitidas en el diagrama: salida -> entrada. Unir un puerto a "pines" equivale a Make External.
 VALIDAS = {("ps7.M_AXI", f"{i}.S_AXI") for i in IPS} | {
     ("axi_ad1.IRQ", "ps7.IRQ_F2P"), ("axi_ad1.PMOD", "pines.AD1"), ("axi_da2.PMOD", "pines.DA2"), ("axi_leds.PLACA", "pines.GPIO"),
@@ -161,9 +171,12 @@ def revisa(p):
     if bloques - BLOQUES - set(propios):
         raise ErrorProyecto("Hay bloques desconocidos en el diagrama")
     propios = {k: dict(top=v.get("top") or None) for k, v in propios.items() if k in bloques}
+    if "ps7" in bloques and CPU in bloques:
+        raise ErrorProyecto("Usa un solo procesador: el ZYNQ7 o el NEORV32")
     con = [tuple(c) for c in p.get("conexiones", []) if isinstance(c, (list, tuple)) and len(c) == 2]
+    conp = {**propios, CPU: {}} if CPU in bloques else propios     # el NEORV32 se une como un componente propio
     for c in con:
-        if not (c in VALIDAS or _conexion_propia(c, propios)) or c[0].split(".")[0] not in bloques or c[1].split(".")[0] not in bloques:
+        if not (c in VALIDAS or _conexion_propia(c, conp)) or c[0].split(".")[0] not in bloques or c[1].split(".")[0] not in bloques:
             raise ErrorProyecto(f"Conexión no admitida: {' → '.join(map(str, c))}")
     destinos = [e for _, e in con if e not in (IRQ_F2P, EXT)]
     if len(destinos) != len(set(destinos)):
@@ -177,9 +190,9 @@ def revisa(p):
         if blo not in bloques:
             continue
         for n, txt in fs.items():
-            if not re.fullmatch({"ps7": r"[A-Za-z]\w{0,60}\.(c|h)", "pines": re.escape(XDC)}.get(blo, r"[A-Za-z]\w{0,60}\.vhdl?"), n):
+            if not re.fullmatch({"ps7": r"[A-Za-z]\w{0,60}\.(c|h)", CPU: r"[A-Za-z]\w{0,60}\.(c|h)", "pines": re.escape(XDC)}.get(blo, r"[A-Za-z]\w{0,60}\.vhdl?"), n):
                 raise ErrorProyecto(f"Nombre de fichero no admitido: {n}")
-            if n.lower() in ("sistema.vhd", "xparameters.h", "xparameters_base.h"):
+            if n.lower() in ("sistema.vhd", "xparameters.h", "xparameters_base.h", "xbus.h", "sidilab_neorv32.vhd"):
                 raise ErrorProyecto(f"{n} lo genera SiDiLab; usa otro nombre")
             if any(n.lower() == m.lower() for g in fuentes.values() for m in g):
                 raise ErrorProyecto(f"Hay dos ficheros llamados {n}")
@@ -247,7 +260,7 @@ def revisa(p):
     return dict(rx=rx, teclado=sorted(teclado), sens=sens, mic=mic, salida=salida, cab=cab, btn=btn, rebotes=int(bool(ins.get("rebotes"))), pbtn=pbtn, kypd=kypd, enc=enc, psw=int(_num(ins.get("psw", 0), 0, 15, "Interruptores del Pmod SWT")), bloques=bloques, con=con, fuentes=fuentes, gen=gen, sw=int(_num(ins.get("sw", 0), 0, (1 << len(SW)) - 1, "Interruptores")),
                 baudios=int(_num(ins.get("baudios", 115200), 300, 3_000_000, "Velocidad del terminal (baudios)")), placa=PLACA["id"],
                 ms=_num(ins.get("ms", 3), 0.1, MS_MAX, "Duración (ms)"), propios=propios, orden=[b for b in orden if b in propios],
-                fclk=int(round(fclk * 1e6)), rtl=rtl, D=None)
+                fclk=int(round(fclk * 1e6)), rtl=rtl, cpu=CPU in bloques, D=None)
 
 
 def _conexion_propia(c, propios):
@@ -267,9 +280,9 @@ def activas(p):
 def diseno(p, res):
     """Componentes propios: lee su interfaz y resuelve sus conexiones como el block design de Vivado.
     Deja el resultado en p["D"]; los errores van a res["mensajes"] y lanzan Fallo."""
-    D = dict(ifz={}, ext={}, irq=[], fuente={}, salidas={}, base={}, sin={})
+    D = dict(ifz={}, ext={}, irq=[], fuente={}, salidas={}, base={}, sin={}, wb=[], wbbase={})
     p["D"] = D
-    if not p["orden"]:
+    if not p["orden"] and not p.get("cpu"):
         return D
     m = res["mensajes"]
     err = lambda t: m.append(dict(nivel="error", origen="Diagrama", texto=t))
@@ -283,6 +296,8 @@ def diseno(p, res):
             m.append(e.mensaje())
     if any(x["nivel"] == "error" for x in m):
         raise Fallo
+    if p.get("cpu"):
+        D["ifz"] = {CPU: dict(CPU_IFZ, puertos=[dict(x) for x in CPU_IFZ["puertos"]]), **D["ifz"]}
     def puerto(k):
         b, n = k.split(".", 1)
         return next((x for x in D["ifz"][b]["puertos"] if x["nombre"].lower() == n.lower()), None) if b in D["ifz"] else None
@@ -292,6 +307,13 @@ def diseno(p, res):
         if (a, b) in VALIDAS:
             continue
         ba, bb = a.split(".")[0], b.split(".")[0]
+        if a == f"{CPU}.XBUS":
+            wb = D["ifz"][bb].get("wb")
+            if not wb or b.split(".")[1].upper() != wb["nombre"]:
+                err(f"{bb} no tiene ninguna interfaz Wishbone llamada {b.split('.')[1]}.")
+            else:
+                D["wb"].append(bb)
+            continue
         if a == "ps7.M_AXI":
             ax = D["ifz"][bb]["axi"]
             if not ax or b.split(".")[1].upper() != ax["nombre"]:
@@ -336,6 +358,9 @@ def diseno(p, res):
         for b, i in D["ifz"].items():
             if i["axi"]:
                 err(f"{b}: tiene una interfaz AXI y no hay procesador que la maneje."); continue
+            if i.get("wb") and b not in D["wb"]:
+                err(f"{b}: su interfaz Wishbone {i['wb']['nombre']} está sin conectar. " + ("Únela a XBUS del procesador NEORV32." if p.get("cpu") else
+                    "Añade el procesador RISC-V (NEORV32) y únela a su XBUS.")); continue
             for x in i["puertos"]:
                 k = (b, x["nombre"].lower())
                 if k in D["ext"] or (x["dir"] == "in" and k in D["fuente"]) or (x["dir"] == "out" and k in salen):
@@ -357,6 +382,8 @@ def diseno(p, res):
     for b in p["orden"]:
         if D["ifz"][b]["axi"]:
             D["base"][b] = next(dirs)
+    for k, b in enumerate(x for x in p["orden"] if x in D["wb"]):
+        D["wbbase"][b] = XBUS_BASE + k * 0x10000
     for (b, n), nombre in sorted(D["sin"].items()):
         reloj = re.search(r"cl(oc)?k|aclk", n, re.I)
         m.append(dict(nivel="aviso", origen="Diagrama", texto=f"{b}: la entrada {nombre} está sin conectar y vale 0." +
@@ -423,9 +450,34 @@ def genera_vhdl(ips, p=None):
     D = (p or {}).get("D") or {}
     irq = {x: f"irq_{x[0]}_{x[1]}".lower() for x in D.get("irq", [])}
     usadas = {f[1:] for f in D.get("fuente", {}).values() if isinstance(f, tuple)} | {(b, n.lower()) for b, n in irq} | set(D.get("ext", {}))
+    xb = [b for b in D.get("wb", []) if b in D.get("ifz", {})]
+    if CPU in D.get("ifz", {}):
+        # XBUS del NEORV32 a los periféricos Wishbone, como el interconector AXI del block design: cada uno responde en su bloque
+        # de 64 KB y una dirección sin periférico termina en error de bus (excepción en el procesador)
+        senales += ["  signal xb_adr, xb_dat_w, xb_dat_r : std_logic_vector(31 downto 0);", "  signal xb_sel : std_logic_vector(3 downto 0);",
+                    "  signal xb_we, xb_stb, xb_cyc, xb_ack, xb_err, xb_rst : std_logic;"]
+        asig.append("  xb_rst <= not zl_rst_n;")
+        for b in xb:
+            senales += [f"  signal xb_{b}_cs, xb_{b}_stb, xb_{b}_cyc, xb_{b}_ack, xb_{b}_err : std_logic;".lower(), f"  signal xb_{b}_dat : std_logic_vector(31 downto 0);".lower()]
+            asig += [f"  xb_{b}_cs  <= '1' when xb_adr(31 downto 16) = x\"{D['wbbase'][b] >> 16:04X}\" else '0';".lower(),
+                     f"  xb_{b}_stb <= xb_stb and xb_{b}_cs;".lower(), f"  xb_{b}_cyc <= xb_cyc and xb_{b}_cs;".lower()]
+            if "err_o" not in D["ifz"][b]["wb"]["senales"]:
+                asig.append(f"  xb_{b}_err <= '0';".lower())
+        asig.append("  xb_ack <= " + " or ".join([f"(xb_{b}_ack and xb_{b}_cs)".lower() for b in xb] or ["'0'"]) + ";")
+        asig.append("  xb_err <= (xb_cyc and not (" + " or ".join([f"xb_{b}_cs".lower() for b in xb] or ["'0'"]) + "))" + "".join(f" or (xb_{b}_err and xb_{b}_cs)".lower() for b in xb) + ";")
+        asig.append("  xb_dat_r <= " + "".join(f"xb_{b}_dat when xb_{b}_cs = '1' else ".lower() for b in xb) + "(others => '0');")
     for b, I in D.get("ifz", {}).items():
         mapa = []
         ax = I["axi"]
+        if I.get("xbus"):
+            mapa += ["rstn => zl_rst_n", "xbus_adr => xb_adr", "xbus_dat_o => xb_dat_w", "xbus_dat_i => xb_dat_r", "xbus_we => xb_we",
+                     "xbus_sel => xb_sel", "xbus_stb => xb_stb", "xbus_cyc => xb_cyc", "xbus_ack => xb_ack", "xbus_err => xb_err"]
+        wb = I.get("wb") if b in xb else None
+        if wb:
+            q = f"xb_{b}".lower()
+            act = dict(adr_i=f"xb_adr({wb['ancho_dir'] - 1} downto 0)", dat_i="xb_dat_w", dat_o=f"{q}_dat", we_i="xb_we", sel_i="xb_sel", stb_i=f"{q}_stb",
+                       cyc_i=f"{q}_cyc", ack_o=f"{q}_ack", err_o=f"{q}_err", clk_i="zl_clk", rst_i="xb_rst")
+            mapa += [f"{real} => {act[n]}" for n, real in wb["senales"].items()]
         if ax:
             pre = f"{b}_axi".lower()
             bus(pre)
@@ -472,7 +524,8 @@ def genera_vhdl(ips, p=None):
                 for q, nombre in irq.items():
                     if (q[0], q[1].lower()) == k:
                         puertos.append(f"{nombre} : out std_logic"); asig.append(f"  {nombre} <= {s};" if not vec else f"  {nombre} <= {s}(0);")
-        inst.append(f"  {b} : entity work.{I['top']}\n    port map (\n      " + ",\n      ".join(mapa) + ");\n")
+        gen = f"\n    generic map (FRECUENCIA => {p['fclk']})" if I.get("xbus") else ""
+        inst.append(f"  {b} : entity work.{I['top']}{gen}\n    port map (\n      " + ",\n      ".join(mapa) + ");\n")
     return ("-- Generado por SiDiLab a partir del diagrama (como el wrapper del block design). No se edita.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\n"
             "entity sistema is\n  port (\n    " + ";\n    ".join(puertos) + "\n  );\nend entity;\n\narchitecture estructural of sistema is\n" + "\n".join(senales)
             + "\nbegin\n\n" + "\n".join(inst) + ("\n" + "\n".join(asig) + "\n" if asig else "") + "\nend architecture;\n")
@@ -828,7 +881,7 @@ def comprueba_diagrama(p):
         av("error", f"La {PLACA['nombre']} no tiene procesador ARM: quita el ZYNQ7 Processing System y haz un proyecto solo de PL (reloj de {RELOJ_TXT} en {RELOJ_PIN}).")
     elif "ps7" not in b and ips:
         av("error", f"{', '.join(ips)} se maneja desde el procesador por AXI: añade el ZYNQ7 Processing System o quita el módulo.")
-    if not ips and not p["orden"]:
+    if not ips and not p["orden"] and not p.get("cpu"):
         av("error", "Añade al menos un módulo al diagrama.")
     for i in ips:
         if ("ps7.M_AXI", f"{i}.S_AXI") not in c:
@@ -849,6 +902,10 @@ def _mensajes(sal, origen, dir_):
             if g[4] == "note":
                 continue
             t = g[5].strip()
+            if t.startswith("(assert note)"):       # report/assert de nivel note: información, no un error
+                niv = "info"
+            elif t.startswith("(assert warning)"):
+                niv = "aviso"
             if "IIR_PREDEFINED_INTEGER_ABSOLUTE" in t:
                 t = "GHDL no sabe sintetizar abs() sobre un integer. Usa abs() sobre signed (numeric_std) o calcula el valor absoluto con un if. Vivado sí lo acepta."
             elif "latch infered" in t:
@@ -899,8 +956,17 @@ def abre_inout(v, pines):
     return v[:i] + cab + ");" + extra + v[f + 2:]
 
 
+def fuentes_neorv32():
+    """Fuentes VHDL del núcleo de NEORV32, en el orden de su file_list_core.f, sin la IMEM: en la simulación es su módulo
+    Verilog (rtl/verilog/modules/neorv32_imem.v), que lee el programa de neorv32_raw_exe.hex al arrancar."""
+    fl = (NEORV32 / "rtl/file_list_core.f").read_text().split()
+    return [Path(x.replace("$NEORV32_HOME", str(NEORV32))) for x in fl if not x.endswith(("neorv32_imem.vhd", "neorv32_imem_image.vhd"))]
+
+
 def compila_pl(p, ips, res):
-    vhd = {n: t for i in [*ips, *(p.get("D") or {}).get("ifz", {})] for n, t in p["fuentes"].get(i, {}).items() if not IPS.get(i, {}).get("cerrado")}
+    vhd = {n: t for i in [*ips, *(p.get("D") or {}).get("ifz", {})] if i != CPU for n, t in p["fuentes"].get(i, {}).items() if not IPS.get(i, {}).get("cerrado")}
+    if p.get("cpu"):
+        vhd["sidilab_neorv32.vhd"] = (AQUI / "modulos" / "cerrados" / "sidilab_neorv32.vhd").read_text(encoding="utf-8")
     for i in ips:
         if IPS[i].get("cerrado"):    # IP cerrado: siempre la versión del servidor, nunca lo que mande el navegador
             vhd.update({f: (AQUI / "modulos" / "cerrados" / f).read_text(encoding="utf-8") for f in IPS[i]["ficheros"]})
@@ -919,7 +985,8 @@ def compila_pl(p, ips, res):
     cab = genera_cabecera(p, ips)
     h = hashlib.sha256()
     for x in (json.dumps([vhd, ila], sort_keys=True), cab, (AQUI/"nativo/puente.cpp").read_text(), (AQUI/"nativo/pmods.h").read_text(), str(RENODE),
-              Path(__file__).read_text(), (AQUI/"componentes.py").read_text()):      # el motor también: cambia cómo se genera la PL
+              Path(__file__).read_text(), (AQUI/"componentes.py").read_text(),      # el motor también: cambia cómo se genera la PL
+              (NEORV32 / "rtl/core/neorv32_package.vhd").read_text() if p.get("cpu") else ""):
         h.update(x.encode())
     d = CACHE / "pl" / h.hexdigest()[:24]
     if (d / "libpl.so").exists():
@@ -931,11 +998,16 @@ def compila_pl(p, ips, res):
     for n, t in vhd.items():
         (d / n).write_text(t, encoding="utf-8")
     ns = list(vhd)
-    sal, rc = _corre(["ghdl", "-i", *GHDL, *ns], d, 30)
+    sal, rc = "", 0
+    if p.get("cpu"):     # la biblioteca neorv32, en la misma carpeta de trabajo
+        sal, rc = _corre(["ghdl", "-a", *GHDL, "--work=neorv32", *fuentes_neorv32()], d, 120)
+    if rc == 0:
+        s2, rc = _corre(["ghdl", "-i", *GHDL, *ns], d, 30); sal += s2
     if rc == 0:
         s2, rc = _corre(["ghdl", "-m", *GHDL, "sistema"], d, 120); sal += s2
     # La ILA queda sin entidad a propósito (caja negra): sus avisos de «not bound» no le dicen nada al alumno
-    sin_ila = lambda ms: [m for m in ms if not (ila and re.search(r'(ila|rgb2dvi)\w*"? is not bound|^\(in default configuration', m["texto"], re.I))]
+    sin_ila = lambda ms: [m for m in ms if not ((ila or p.get("cpu")) and re.search(r'(ila|rgb2dvi|neorv32_imem)\w*"? is not bound|^\(in default configuration', m["texto"], re.I))
+                          and not (p.get("cpu") and m["nivel"] in ("aviso", "info") and str(m.get("fichero", "")).lower().startswith(("neorv32_", "sidilab_neorv32")))]
     msg = sin_ila(_mensajes(sal, "VHDL", d))
     if rc == 0:
         with open(d / "sistema.v", "wb") as f:
@@ -964,7 +1036,7 @@ def compila_pl(p, ips, res):
     il = RENODE / "plugins/IntegrationLibrary"
     # sistema.v es Verilog de GHDL: como Verilog-2005, para que una señal VHDL llamada ref, logic, bit o int no choque
     # con las palabras reservadas de SystemVerilog
-    sal, rc = _corre(["verilator", "--cc", "--default-language", "1364-2005", "sistema.v", "ila.vlt", "--top-module", "sistema", "-Wno-fatal", "-O3", "--Mdir", "obj", "--exe", AQUI/"nativo/puente.cpp",
+    sal, rc = _corre(["verilator", "--cc", "--default-language", "1364-2005", "sistema.v", "ila.vlt", *([NEORV32 / "rtl/verilog/modules/neorv32_imem.v"] if p.get("cpu") else []), "--top-module", "sistema", "-Wno-fatal", "-O3", "--Mdir", "obj", "--exe", AQUI/"nativo/puente.cpp",
                       *(il/f"src/{x}.cpp" for x in ("renode_bus", "buses/axilite", "buses/bus", "communication/socket_channel")), *sorted((il/"libs/socket-cpp/Socket").glob("*.cpp")),
                       "-CFLAGS", f"-fPIC -I{d} -I{AQUI/'nativo'} -I{il} -I{il/'libs/socket-cpp'}", "-LDFLAGS", "-shared", "-o", "libpl.so"], d, 60)
     if rc == 0:
@@ -1090,6 +1162,78 @@ def compila_ps(p, ips, d, res, depura=False):
         res["mensajes"] += _mensajes(sal, "C", sw) or [dict(nivel="error", origen="C", texto=sal.strip()[-500:])]
         raise Fallo
     return d / "app.elf"
+
+
+def _rv_cc():
+    return ["riscv64-unknown-elf-gcc", "-march=rv32imc_zicsr_zifencei", "-mabi=ilp32", "--specs=picolibc.specs", "-Os", "-ffunction-sections", "-fdata-sections",
+            f"-I{NEORV32 / 'sw/lib/include'}"]
+
+
+def lib_neorv32():
+    """Biblioteca C de NEORV32 y su crt0, compiladas una vez. Sin neorv32_newlib.c (es para newlib): con picolibc,
+    bsp_neorv32/sidilab_stdio.c lleva printf y getchar a la UART0."""
+    fs = sorted(x for x in (NEORV32 / "sw/lib/source").glob("*.c") if x.name != "neorv32_newlib.c") + [AQUI / "bsp_neorv32/sidilab_stdio.c"]
+    h = hashlib.sha256((" ".join(_rv_cc()) + "".join(x.read_text() for x in fs) + (NEORV32 / "sw/common/crt0.S").read_text()).encode()).hexdigest()[:16]
+    d = CACHE / "neorv32" / h
+    if (d / "libneorv32.a").exists():
+        return d
+    tmp = d.with_name(h + ".tmp"); shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
+    for f in [*fs, NEORV32 / "sw/common/crt0.S"]:
+        sal, rc = _corre([*_rv_cc(), "-c", f, "-o", tmp / (f.stem + ".o")], tmp, 120)
+        if rc:
+            raise RuntimeError(f"No se pudo compilar {f.name} de NEORV32: {sal[-400:]}")
+    _corre(["riscv64-unknown-elf-ar", "rcs", "libneorv32.a", *sorted(x.name for x in tmp.glob("*.o") if x.name != "crt0.o")], tmp, 60)
+    shutil.rmtree(d, ignore_errors=True); tmp.rename(d)
+    return d
+
+
+def genera_xbus(p):
+    """xbus.h: dirección de cada periférico Wishbone del bus externo del NEORV32, como el Address Editor de Vivado."""
+    D = p.get("D") or {}
+    s = ["/* Generado por SiDiLab a partir del diagrama: dirección de cada periférico del bus externo (XBUS) del NEORV32. No se edita. */",
+         "#ifndef XBUS_H", "#define XBUS_H", ""]
+    for b, a in D.get("wbbase", {}).items():
+        s += [f"/* {b}: interfaz {D['ifz'][b]['wb']['nombre']} de {D['ifz'][b]['top']} */", f"#define XBUS_{b.upper()}_BASE 0x{a:08X}u", f"#define XBUS_{b.upper()}_SIZE 0x00010000u", ""]
+    if not D.get("wbbase"):
+        s += ["/* Ningún periférico en el XBUS: une la interfaz Wishbone de tu componente a XBUS del procesador. */", ""]
+    return "\n".join(s + ["#endif", ""])
+
+
+def compila_rv(p, d, res):
+    """Programa del NEORV32: C -> ELF -> neorv32_raw_exe.hex (una palabra por línea) en la carpeta de la simulación."""
+    if not p.get("cpu"):
+        return None
+    lib = lib_neorv32()
+    sw = d / "rv"; sw.mkdir()
+    fs = p["fuentes"].get(CPU, {})
+    if not any(n.endswith(".c") for n in fs):
+        res["mensajes"].append(dict(nivel="error", origen="C", texto="El procesador NEORV32 no tiene ningún fichero .c")); raise Fallo
+    for n, t in fs.items():
+        (sw / n).write_text(t, encoding="utf-8")
+    (sw / "xbus.h").write_text(genera_xbus(p))
+    cc = [*_rv_cc(), f"-I{sw}"]
+    objs, mal = [], False
+    for n in [n for n in fs if n.endswith(".c")]:
+        sal, rc = _corre([*cc, "-Wall", "-Wno-unused-parameter", "-c", n, "-o", n + ".o"], sw, 60)
+        ms = _mensajes(sal, "C", sw)
+        for m in ms:
+            if re.search(r"XBUS_\w+", m["texto"]) and "undeclared" in m["texto"]:
+                m["texto"] += " — ese nombre sale del diagrama (xbus.h): comprueba que el periférico está unido a XBUS"
+        res["mensajes"] += ms; mal |= rc != 0; objs.append(n + ".o")
+    if mal:
+        raise Fallo
+    sal, rc = _corre([*cc, "-nostartfiles", "-T", NEORV32 / "sw/common/neorv32.ld", "-Wl,--defsym,__neorv32_rom_size=32k", "-Wl,--defsym,__neorv32_ram_size=16k",
+                      "-Wl,--gc-sections", lib / "crt0.o", *objs, "-Wl,--start-group", lib / "libneorv32.a", "-lc", "-lgcc", "-Wl,--end-group", "-o", d / "rv.elf"], sw, 60)
+    if rc:
+        if "overflowed" in sal:
+            res["mensajes"].append(dict(nivel="error", origen="C", texto="El programa no cabe en la memoria del NEORV32 (32 KB de IMEM y 16 KB de DMEM). Quita printf de números con decimales o tablas grandes."))
+        else:
+            res["mensajes"] += _mensajes(sal, "C", sw) or [dict(nivel="error", origen="C", texto=sal.strip()[-500:])]
+        raise Fallo
+    _corre(["riscv64-unknown-elf-objcopy", "-O", "binary", d / "rv.elf", d / "rv.bin"], d, 30)
+    b = (d / "rv.bin").read_bytes(); b += bytes(-len(b) % 4)
+    (d / "neorv32_raw_exe.hex").write_text("".join(f"{int.from_bytes(b[i:i + 4], 'little'):08x}\n" for i in range(0, len(b), 4)))
+    return d / "rv.elf"
 
 
 def _tiempos(p):
@@ -1298,6 +1442,8 @@ LIM_TRAZAS = 60000
 def ejecuta(p, ips, so, elf, d, res, ruta):
     env = prepara(p, ips, so, elf, d, ruta, _tiempos(p) + "\nquit")
     solo = solo_pl(p, ips, so)
+    if p.get("cpu") and p["ms"] > MS_CPU:
+        res["mensajes"].append(dict(nivel="error", origen="Simulación", texto=f"Con el procesador NEORV32 cada simulación dura como mucho {MS_CPU:g} ms.")); return
     if not solo and p["ms"] > MS_RENODE:
         res["mensajes"].append(dict(nivel="error", origen="Simulación", texto=AVISO_LARGO)); return
     if solo:
@@ -1490,6 +1636,7 @@ def simula(proyecto):
                 if any(m["nivel"] == "error" for m in res["mensajes"]):
                     raise Fallo
                 so = compila_pl(p, ips, res)
+                compila_rv(p, d, res)
                 elf = compila_ps(p, ips, d, res)
                 ejecuta(p, ips, so, elf, d, res, ruta)
             except Fallo:
@@ -1510,7 +1657,7 @@ def generados(proyecto):
         p["D"] = None     # con errores en los componentes propios se enseña lo que se pueda
     err = [x["texto"] for x in m["mensajes"] if x["nivel"] == "error"]
     cab = "".join(f"-- ERROR: {t}\n" for t in err) + ("-- Los componentes propios no aparecen hasta que se corrijan.\n\n" if err else "")
-    r = {"sistema.vhd": cab + genera_vhdl(ips, p), "xparameters.h": genera_xparameters(p, ips)}
+    r = {"sistema.vhd": cab + genera_vhdl(ips, p), **({"xbus.h": genera_xbus(p)} if p.get("cpu") else {"xparameters.h": genera_xparameters(p, ips)})}
     r.update(drivers(p))
     return r
 
@@ -1540,7 +1687,7 @@ def interfaz(fuentes, top=None):
         for t in tops:
             try:
                 i = CO.interfaz({k: fs[k] for k in reparto.get(t, fs)}, t)
-                r["componentes"].append(dict(top=i["top"], ip=i["ip"], axi=i["axi"]["nombre"] if i["axi"] else None, registros=i["registros"] if i["axi"] else 0,
+                r["componentes"].append(dict(top=i["top"], ip=i["ip"], axi=i["axi"]["nombre"] if i["axi"] else None, wb=i["wb"]["nombre"] if i["wb"] else None, registros=i["registros"] if i["axi"] else 0,
                                              puertos=[[x["nombre"], x["dir"], x["ancho"]] for x in i["puertos"]], ficheros=sorted(reparto.get(t, fs))))
             except CO.ErrorVHDL as e:
                 r["componentes"].append(dict(top=t, error=e.mensaje()))
@@ -1559,6 +1706,7 @@ def _catalogo(profesor):
     lee = lambda c, f: (AQUI / c / f).read_text(encoding="utf-8")
     r = {i: {f: lee("modulos", f) for f in IPS[i]["ficheros"]} for i in IPS if not IPS[i].get("cerrado")}
     r["ps7"] = {"main.c": lee("modulos", "main.c")}
+    r[CPU] = {"main.c": lee("modulos", "neorv32_main.c")}
     r["pines"] = {XDC: lee("modulos", XDC)}
     sol = {}
     if profesor and (AQUI / "soluciones").is_dir():
@@ -1648,6 +1796,15 @@ def _catalogo(profesor):
                                                   fuentes={"audio": {"nexys_audio.vhd": lee("soluciones/ejemplos/nexys", "nexys_audio.vhd")}, "pines": {q["xdc"]: lee("soluciones/ejemplos/nexys", i + "_audio.xdc")}},
                                                   banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1="TP.AUD", m1=None, s2=None, m2=None),
                                                   ins=dict(ms=10, sw=0, psw=0, btn=[None] * len(q["btn"]), mic=1)))
+            # Procesador RISC-V NEORV32 (fase N6) con un periférico Wishbone propio: el display
+            ej[i + "_neorv32"] = dict(titulo=f"Procesador RISC-V NEORV32 ({nom})", placa=i,
+                                      texto="El NEORV32 saluda por el terminal (printf a 115200 baudios), copia los interruptores en los LEDs (GPIO) y escribe una cuenta en el display, que es un periférico propio en su bus externo (XBUS, Wishbone): display_wb, con su dirección en xbus.h. Cambia el C y vuelve a simular: el procesador no se recompila.",
+                                      proyecto=dict(placa=i, bloques=["neorv32", "pines", "display"], conexiones=[["neorv32.XBUS", "display.WB"]], mesa=[],
+                                                    propios={"display": dict(top="display_wb", axi=False, wb="WB", puertos=[["seg", "out", 7], ["dp", "out", 1], ["an", "out", 8]])},
+                                                    fuentes={"neorv32": {"main.c": lee("soluciones/ejemplos/neorv32", "main.c")}, "display": {"display_wb.vhd": lee("soluciones/ejemplos/neorv32", "display_wb.vhd")},
+                                                             "pines": {q["xdc"]: lee("soluciones/ejemplos/neorv32", i + ".xdc")}},
+                                                    banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1=None, m1=None, s2=None, m2=None),
+                                                    ins=dict(ms=8, sw=0xA5C3, psw=0, btn=[None] * len(q["btn"]))))
         # Zybo: HDMI con el Clocking Wizard y el rgb2dvi de Digilent (proyecto solo de PL)
         PH = [["clk", "in", 1], ["hdmi_tx_clk_p", "out", 1], ["hdmi_tx_clk_n", "out", 1], ["hdmi_tx_p", "out", 3], ["hdmi_tx_n", "out", 3]]
         ej["zybo_hdmi"] = dict(titulo="Barras por HDMI (Zybo)", placa="zybo",

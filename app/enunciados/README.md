@@ -8,6 +8,7 @@ La primera parte del fichero, entre dos líneas `---`, da los datos que aparecen
 - `itinerario`: `hw` (solo hardware), `sw` (solo software) o `mixto`. La lista se agrupa por itinerario; sin él, el enunciado va al mixto.
 - `codigo`: H1, S3, M7… Ordena la lista dentro del itinerario y se muestra delante del título. Los enunciados sin código van al final.
 - `partida: sí`: el visor muestra «Abrir el proyecto de partida», que carga `app/enunciados/<id>.json`, con el mismo nombre que el `.md`. Lo genera `app/soluciones/guias/partidas.py`.
+- `placas: zybo, nexys4, nexys4ddr`: la guía vale para esas placas. Sin esta línea es solo de la Zybo. Cada placa tiene su proyecto de partida: `<id>.json` para la Zybo y `<id>.nexys4.json` y `<id>.nexys4ddr.json` para las Nexys (los genera `partidas.py` con las guías de `ADAPTADAS`). El visor enseña la versión de la placa elegida en el banco.
 :::
 
 ## Estructura de una guía
@@ -18,6 +19,7 @@ Los itinerarios:
 
 - **Solo hardware** (H1-H15): proyecto solo de PL, sin procesador; el alumno escribe el VHDL y completa `zybo.xdc`.
 - **Solo software** (S1-S11): el procesador y un AXI GPIO cerrado (8 salidas y 8 entradas) ya unidos, con `zybo.xdc` completo; el alumno solo escribe C.
+- **Periféricos de la Nexys** (N1-N10, `itinerario: nexys`): en la Nexys 4 y la Nexys 4 DDR. N1-N8, proyecto solo de PL con lo que lleva la placa (display de 8 dígitos, UART, PS/2, VGA, acelerómetro, temperatura y audio); el alumno escribe el VHDL y completa el XDC de su placa. N9 y N10, con el procesador RISC-V NEORV32 (bloque `neorv32`): el C en el procesador y, en N10, un periférico Wishbone propio unido a XBUS; el XDC viene preparado. Las genera `partidas.py` (tabla `NX`; las del procesador, con `rv()`).
 - **Mixto** (M1-M10): un periférico propio con la plantilla AXI de Vivado y su programa en C.
 
 ## Estructura de una práctica
@@ -78,6 +80,12 @@ Las soluciones de los cuestionarios van en el propio fichero, que llega al naveg
 :::
 
 ## Otros elementos
+
+**Lo que cambia con la placa** (en las guías con `placas:`):
+
+- En una línea: `{{125|100}} MHz` escribe 125 en la Zybo y 100 en las dos Nexys; con tres opciones, `{{zybo.xdc|nexys4.xdc|nexys4ddr.xdc}}`, la tercera es la de la Nexys 4 DDR. Vale también dentro de los cuestionarios (`= {{125000000|100000000}} ±0`) y del código.
+- Un párrafo, una tabla o un bloque de código entero: entre `::: zybo` y `:::`, o `::: nexys` (las dos Nexys), `::: nexys4` o `::: nexys4ddr`. Dentro no puede haber otro bloque `:::`.
+
 
 - Notas y avisos: entre `:::nota Título` (o `:::aviso`) y `:::`.
 - Tablas con `|`, código entre tres acentos graves, **negrita**, *cursiva*, `código` y enlaces `[texto](https://…)`.

@@ -1,0 +1,66 @@
+{
+ "bloques": [
+  "pines",
+  "ondas"
+ ],
+ "conexiones": [],
+ "mesa": [],
+ "propios": {
+  "ondas": {
+   "top": "ondas",
+   "axi": false,
+   "puertos": [
+    [
+     "sync",
+     "out",
+     1
+    ],
+    [
+     "dina",
+     "out",
+     1
+    ],
+    [
+     "dinb",
+     "out",
+     1
+    ],
+    [
+     "sclk",
+     "out",
+     1
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "ondas": {
+   "ondas.vhd": "-- Guía H11: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity ondas is\n  port (sync : out std_logic;\n        dina : out std_logic;\n        dinb : out std_logic;\n        sclk : out std_logic);\nend ondas;\n\narchitecture rtl of ondas is\nbegin\n  -- completar\n  sync <= '0';\n  dina <= '0';\n  dinb <= '0';\n  sclk <= '0';\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": "JA.1",
+  "g1": null,
+  "gm1": null,
+  "s1": "da2.OA",
+  "m1": "da2.G4",
+  "s2": "da2.OB",
+  "m2": "da2.G4"
+ },
+ "bdir": {},
+ "ins": {
+  "ms": 2,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "placa": "nexys4"
+}

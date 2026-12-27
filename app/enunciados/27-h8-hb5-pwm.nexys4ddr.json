@@ -1,0 +1,61 @@
+{
+ "bloques": [
+  "pines",
+  "motor_pwm"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "hb5"
+ ],
+ "propios": {
+  "motor_pwm": {
+   "top": "motor_pwm",
+   "axi": false,
+   "puertos": [
+    [
+     "dir",
+     "out",
+     1
+    ],
+    [
+     "en",
+     "out",
+     1
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "motor_pwm": {
+   "motor_pwm.vhd": "-- Guía H8: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity motor_pwm is\n  port (dir : out std_logic;\n        en : out std_logic);\nend motor_pwm;\n\narchitecture rtl of motor_pwm is\nbegin\n  -- completar\n  dir <= '0';\n  en <= '0';\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "hb5": "JB.1"
+ },
+ "bdir": {
+  "hb5": true
+ },
+ "ins": {
+  "ms": 300,
+  "sw": 9,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "placa": "nexys4ddr"
+}

@@ -1,0 +1,85 @@
+{
+ "placa": "nexys4ddr",
+ "bloques": [
+  "pines",
+  "receptor"
+ ],
+ "conexiones": [],
+ "mesa": [],
+ "propios": {
+  "receptor": {
+   "top": "receptor",
+   "axi": false,
+   "puertos": [
+    [
+     "clk",
+     "in",
+     1
+    ],
+    [
+     "uart_rx",
+     "in",
+     1
+    ],
+    [
+     "uart_tx",
+     "out",
+     1
+    ],
+    [
+     "led",
+     "out",
+     8
+    ],
+    [
+     "seg",
+     "out",
+     7
+    ],
+    [
+     "dp",
+     "out",
+     1
+    ],
+    [
+     "an",
+     "out",
+     8
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "receptor": {
+   "receptor.vhd": "-- Guía N3: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity receptor is\n  port (clk : in std_logic;\n        uart_rx : in std_logic;\n        uart_tx : out std_logic;\n        led : out std_logic_vector(7 downto 0);\n        seg : out std_logic_vector(6 downto 0);\n        dp : out std_logic;\n        an : out std_logic_vector(7 downto 0));\nend receptor;\n\narchitecture rtl of receptor is\nbegin\n  -- completar\n  uart_tx <= '1';\n  led <= (others => '0');\n  seg <= (others => '1');\n  dp <= '1';\n  an <= (others => '1');\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null
+ },
+ "bdir": {},
+ "ins": {
+  "ms": 3,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "uart_rx": {
+  "texto": "Hola",
+  "ms": 0.2
+ }
+}

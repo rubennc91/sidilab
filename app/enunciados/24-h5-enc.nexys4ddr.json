@@ -1,0 +1,68 @@
+{
+ "bloques": [
+  "pines",
+  "codificador"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "8ld",
+  "enc"
+ ],
+ "propios": {
+  "codificador": {
+   "top": "codificador",
+   "axi": false,
+   "puertos": [
+    [
+     "ld",
+     "out",
+     8
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "codificador": {
+   "codificador.vhd": "-- Guía H5: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity codificador is\n  port (ld : out std_logic_vector(7 downto 0));\nend codificador;\n\narchitecture rtl of codificador is\nbegin\n  -- completar\n  ld <= (others => '0');\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "8ld": "JC.1",
+  "enc": "JD.1"
+ },
+ "bdir": {
+  "8ld": true,
+  "enc": true
+ },
+ "ins": {
+  "ms": 10,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ],
+  "enc": {
+   "giro": [
+    1,
+    9,
+    5
+   ],
+   "btn": null,
+   "sw": 0
+  }
+ },
+ "placa": "nexys4ddr"
+}

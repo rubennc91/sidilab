@@ -6,6 +6,7 @@ codigo: H9
 nivel: Avanzado
 duracion: 2 sesiones
 partida: sí
+placas: zybo, nexys4, nexys4ddr
 resumen: Medir la velocidad con los sensores Hall y cerrar el lazo con un regulador integral.
 ---
 # H9. Medir y regular la velocidad
@@ -35,12 +36,12 @@ Es un regulador **integral**: va acumulando correcciones hasta que el error es 0
 
 ## Pasos guiados
 
-Pulsa **«Abrir el proyecto de partida»**: HB5 en JE, 8LD en JC; simula 600 ms. Copia la PWM de H8 con `dir <= '0'`.
+Pulsa **«Abrir el proyecto de partida»**: HB5 en {{JE|JB}}, 8LD en JC; simula 600 ms. Copia la PWM de H8 con `dir <= '0'`.
 
 ### Paso 1. Medir
 
 1. Añade `sa` y `sb` como entradas, sincroniza SA y detecta sus flancos de subida.
-2. Cuenta los flancos durante `VENTANA` = 12 500 000 ciclos y, al acabar, copia la cuenta a `ld` y empieza otra vez.
+2. Cuenta los flancos durante `VENTANA` = {{12 500 000|10 000 000}} ciclos y, al acabar, copia la cuenta a `ld` y empieza otra vez.
 
 **Qué tiene que verse:** con el ciclo de trabajo de H8 al 56 %, el 8LD muestra unos 25.
 

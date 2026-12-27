@@ -1,0 +1,56 @@
+{
+ "bloques": [
+  "pines",
+  "luces"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "8ld"
+ ],
+ "propios": {
+  "luces": {
+   "top": "luces",
+   "axi": false,
+   "puertos": [
+    [
+     "ld",
+     "out",
+     8
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "luces": {
+   "luces.vhd": "-- Guía H1: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity luces is\n  port (ld : out std_logic_vector(7 downto 0));\nend luces;\n\narchitecture rtl of luces is\nbegin\n  -- completar\n  ld <= (others => '0');\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "8ld": "JC.1"
+ },
+ "bdir": {
+  "8ld": true
+ },
+ "ins": {
+  "ms": 1,
+  "sw": 0,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "placa": "nexys4ddr"
+}

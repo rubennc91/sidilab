@@ -3,7 +3,13 @@
 function crearPracticas(op={}){
  const $=id=>document.getElementById(id),dlg=$('d-pra'),lista=$('pra-lista'),art=$('pra-art');
  const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
- let docs=[],actual=null;
+ let docs=[],actual=null,plVista=null;
+ const PL=()=>op.placa?.()||'zybo',NOMPL={zybo:'Zybo Z7-10',nexys4:'Nexys 4',nexys4ddr:'Nexys 4 DDR'};
+ const placasDe=d=>(d?.placas||'zybo').split(',').map(x=>x.trim()).filter(Boolean);
+ /* lo que cambia con la placa: bloques «::: zybo», «::: nexys» (las dos Nexys), «::: nexys4» o «::: nexys4ddr» (sin otros ::: dentro)
+    y en línea «{{Zybo|Nexys}}» o «{{Zybo|Nexys 4|Nexys 4 DDR}}» */
+ const variante=(txt,pl)=>{const k=pl=='nexys4ddr'?2:pl.startsWith('nexys')?1:0,vale=q=>q==pl||(q=='nexys'&&k>0);
+  return txt.replace(/\r/g,'').replace(/^:::\s*(zybo|nexys|nexys4|nexys4ddr)\s*\n([\s\S]*?)\n:::\s*$/gm,(m,q,b)=>vale(q)?b:'').replace(/\{\{([^{}]*\|[^{}]*)\}\}/g,(m,x)=>{const v=x.split('|');return v[Math.min(k,v.length-1)]})};
  const inl=t=>esc(t).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g,'$1<em>$2</em>')
   .replace(/\[([^\]]+)\]\(((?:https?:\/\/|#)[^)\s]+)\)/g,(m,a,u)=>u[0]=='#'?`<a href="${u}">${a}</a>`:`<a href="${u}" target="_blank" rel="noopener">${a} <span class="sr">(se abre en otra pestaña)</span></a>`);
  /* cuestionario: "? pregunta", "- [ ] opción" / "- [x] correcta", "= valor ±tolerancia unidad", "> explicación" */
@@ -36,12 +42,16 @@ function crearPracticas(op={}){
    bien+=ok;q.classList.toggle('bien',ok);q.classList.toggle('mal',!ok);q.querySelector('.res').textContent=ok?'✓ Correcta':'✗ Incorrecta';const e=q.querySelector('.expl');if(e)e.hidden=false}
   localStorage.setItem(clave(f),JSON.stringify(v));f.querySelector('.nota').textContent=`Resultado: ${bien} de ${fs.length} (${Math.round(bien/fs.length*100)} %)`}
  art.addEventListener('submit',e=>{e.preventDefault();corrige(e.target)});
- art.addEventListener('click',async e=>{const pb=e.target.closest('[data-partida]');if(pb){try{const r=await fetch('/enunciados/'+pb.dataset.partida+'.json');if(!r.ok)throw 0;op.partida?.(await r.json(),docs.find(x=>x.id==pb.dataset.partida));dlg.close()}catch{pb.insertAdjacentHTML('afterend',' <small role="alert">No se pudo cargar el proyecto de partida.</small>')}return}if(!e.target.matches('[data-borra]'))return;const f=e.target.form;localStorage.removeItem(clave(f));f.reset();for(const q of f.querySelectorAll('fieldset')){q.classList.remove('bien','mal');q.querySelector('.res').textContent='';const x=q.querySelector('.expl');if(x)x.hidden=true}f.querySelector('.nota').textContent=''});
- async function abre(id){actual=id;for(const b of lista.querySelectorAll('button'))b.setAttribute('aria-current',b.dataset.id==id?'true':'false');art.innerHTML='<p>Cargando…</p>';
-  try{const r=await fetch('/enunciados/'+id+'.md');if(!r.ok)throw 0;const doc=docs.find(x=>x.id==id);art.innerHTML=(doc?.partida?`<p class="partida"><button type="button" data-partida="${esc(id)}">Abrir el proyecto de partida</button> <small>Sustituye el proyecto abierto; después podrás volver a él desde los mensajes.</small></p>`:'')+md(await r.text());art.querySelectorAll('form.test').forEach(carga);art.scrollTop=0;const h=art.querySelector('h2');if(h){h.tabIndex=-1;h.focus()}}catch{art.innerHTML='<p>No se pudo cargar el enunciado.</p>'}}
- const GRUPOS=[['hw','Solo hardware (VHDL)'],['sw','Solo software (C)'],['mixto','Diseño mixto (hardware y software)'],['plantilla','Para el profesorado']],grupo=x=>x.tipo=='plantilla'?'plantilla':x.itinerario||'mixto';
+ art.addEventListener('click',async e=>{const pb=e.target.closest('[data-partida]');if(pb){try{const pl=pb.dataset.placa,r=await fetch('/enunciados/'+pb.dataset.partida+(pl&&pl!='zybo'?'.'+pl:'')+'.json');if(!r.ok)throw 0;op.partida?.(await r.json(),docs.find(x=>x.id==pb.dataset.partida));dlg.close()}catch{pb.insertAdjacentHTML('afterend',' <small role="alert">No se pudo cargar el proyecto de partida.</small>')}return}if(!e.target.matches('[data-borra]'))return;const f=e.target.form;localStorage.removeItem(clave(f));f.reset();for(const q of f.querySelectorAll('fieldset')){q.classList.remove('bien','mal');q.querySelector('.res').textContent='';const x=q.querySelector('.expl');if(x)x.hidden=true}f.querySelector('.nota').textContent=''});
+ async function abre(id){actual=id;plVista=PL();for(const b of lista.querySelectorAll('button'))b.setAttribute('aria-current',b.dataset.id==id?'true':'false');art.innerHTML='<p>Cargando…</p>';
+  try{const r=await fetch('/enunciados/'+id+'.md');if(!r.ok)throw 0;const doc=docs.find(x=>x.id==id),pl=PL(),vale=placasDe(doc).includes(pl),plp=vale?pl:placasDe(doc)[0];
+   const lista=placasDe(doc).map(x=>NOMPL[x]||x),y=l=>l.length>1?l.slice(0,-1).join(', ')+' y la '+l[l.length-1]:l[0];
+   const aviso=!vale?`<p class="sub">Esta guía es para la <strong>${esc(y(lista))}</strong>${lista.length>1?`: ves la versión de la ${esc(NOMPL[plp]||plp)},`:''} y su proyecto de partida cambia a esa placa.</p>`:(lista.length>1?`<p class="sub">Versión para la <strong>${esc(NOMPL[plp]||plp)}</strong>. Para ver la de otra placa, cámbiala en el banco y vuelve a abrir la guía.</p>`:'');
+   art.innerHTML=aviso+(doc?.partida?`<p class="partida"><button type="button" data-partida="${esc(id)}" data-placa="${esc(plp)}">Abrir el proyecto de partida${placasDe(doc).length>1?' ('+esc(NOMPL[plp]||plp)+')':''}</button> <small>Sustituye el proyecto abierto; después podrás volver a él desde los mensajes.</small></p>`:'')+md(variante(await r.text(),vale?pl:plp));art.querySelectorAll('form.test').forEach(carga);art.scrollTop=0;const h=art.querySelector('h2');if(h){h.tabIndex=-1;h.focus()}}catch{art.innerHTML='<p>No se pudo cargar el enunciado.</p>'}}
+ const GRUPOS=[['hw','Solo hardware (VHDL)'],['nexys','Periféricos de la Nexys (VHDL)'],['sw','Solo software (C)'],['mixto','Diseño mixto (hardware y software)'],['plantilla','Para el profesorado']],grupo=x=>x.tipo=='plantilla'?'plantilla':x.itinerario||'mixto';
  async function muestra(){if(!dlg.open)dlg.showModal();if(!docs.length){try{docs=await(await fetch('/api/enunciados')).json()}catch{docs=[]}
    lista.innerHTML=GRUPOS.map(([t,n])=>{const num=x=>x.codigo?+x.codigo.replace(/\D/g,''):1e9,d=docs.filter(x=>grupo(x)==t).sort((a,b)=>num(a)-num(b)||(a.id<b.id?-1:1));return d.length?`<h3>${n}</h3><ul>${d.map(x=>`<li><button type="button" data-id="${esc(x.id)}" aria-current="false"><span>${x.codigo?esc(x.codigo)+'. ':''}${esc(x.titulo)}</span>${x.nivel?`<small>${esc(x.nivel)}${x.duracion?' · '+esc(x.duracion):''}</small>`:''}</button></li>`).join('')}</ul>`:''}).join('')||'<p>No hay enunciados.</p>'}
+  if(actual&&plVista!=PL())abre(actual);
   if(!actual&&docs[0])abre(docs.find(x=>grupo(x)=='hw')?.id||docs[0].id)}
  lista.addEventListener('click',e=>{const b=e.target.closest('button[data-id]');if(b)abre(b.dataset.id)});
  $('pra-cierra').onclick=()=>dlg.close();

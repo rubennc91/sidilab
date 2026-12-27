@@ -6,6 +6,7 @@ codigo: H5
 nivel: Intermedio
 duracion: 1 sesión
 partida: sí
+placas: zybo, nexys4, nexys4ddr
 resumen: Señales en cuadratura: sentido de giro, contador de detenciones, pulsador e interruptor.
 ---
 # H5. Codificador rotatorio
@@ -39,7 +40,7 @@ Pulsa **«Abrir el proyecto de partida»**: el módulo `codificador` saca `ld(7 
 
 ### Paso 1. Ver las señales
 
-Añade `clk`, `a`, `b`, `eb` y `esw` (y sus líneas en `zybo.xdc`) y saca `ld <= "0000" & esw & eb & b & a;`. Simula y abre el analizador lógico.
+Añade `clk`, `a`, `b`, `eb` y `esw` (y sus líneas en `{{zybo.xdc|nexys4.xdc|nexys4ddr.xdc}}`) y saca `ld <= "0000" & esw & eb & b & a;`. Simula y abre el analizador lógico.
 
 **Qué tiene que verse:** el proyecto programa 5 detenciones horarias entre 1 y 9 ms; en el analizador, A baja siempre antes que B.
 

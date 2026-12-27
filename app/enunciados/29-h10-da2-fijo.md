@@ -6,6 +6,7 @@ codigo: H10
 nivel: Intermedio
 duracion: 1 sesión
 partida: sí
+placas: zybo, nexys4, nexys4ddr
 resumen: Protocolo serie del DAC121S101 y primera tensión fija, medida con el osciloscopio y el multímetro.
 ---
 # H10. Una tensión con el conversor D/A
@@ -36,7 +37,7 @@ DIN      0   0   0   0  D11 ... D1  D0
 
 - SYNC a 0 empieza la trama; el DAC lee DIN en cada **flanco de bajada** de SCLK, primero el bit de más peso.
 - Tras el bit 16, SYNC vuelve a 1 y la tensión cambia. Tarda unos **8 µs** en asentarse.
-- SCLK como mucho a **30 MHz**; con el reloj de 125 MHz, 3 ciclos a 1 y 3 a 0 dan 20,8 MHz.
+- SCLK como mucho a **30 MHz**; con el reloj de {{125|100}} MHz, 3 ciclos a 1 y 3 a 0 dan {{20,8|16,7}} MHz.
 
 El proyecto de partida tiene el DA2 en JA y las sondas del osciloscopio en OA y OB.
 
@@ -44,7 +45,7 @@ El proyecto de partida tiene el DA2 en JA y las sondas del osciloscopio en OA y 
 
 ### Paso 1. El generador de tramas
 
-1. Haz un contador `t` de 0 a `PERIODO` – 1 = 1 249 (una trama cada 10 µs).
+1. Haz un contador `t` de 0 a `PERIODO` – 1 = {{1 249|999}} (una trama cada 10 µs).
 2. Con `t` entre 1 y 96: SYNC a 0; el bit `k = (t - 1) / 6` se envía con SCLK a 1 en la primera mitad y a 0 en la segunda.
 3. Fuera de la trama: SYNC y SCLK a 1.
 
@@ -56,7 +57,7 @@ Calcula SYNC, SCLK y DIN dentro del proceso con reloj, no con asignaciones concu
 
 Envía `"0000" & sw & "00000000"` por los dos canales, fijado al empezar cada trama.
 
-**Qué tiene que verse:** con SW = 1000, 1,65 V en OA y en OB (osciloscopio o multímetro). En la consola, el protocolo del DA2 sin avisos y SCLK a 20,8 MHz.
+**Qué tiene que verse:** con SW = 1000, 1,65 V en OA y en OB (osciloscopio o multímetro). En la consola, el protocolo del DA2 sin avisos y SCLK a {{20,8|16,7}} MHz.
 
 ### Paso 3. Dos tensiones
 
@@ -70,14 +71,14 @@ Manda a OB el complemento: `not sw`. Comprueba que OA + OB ≈ 3,1 V para cualqu
 ? ¿En qué flanco de SCLK lee el DAC el dato?
 - [ ] Subida
 - [x] Bajada
-? Si SCLK va a 20,8 MHz, ¿cuántos µs dura una trama (sin contar SYNC)?
-= 0.77 ±0.02 µs
+? Si SCLK va a {{20,8|16,7}} MHz, ¿cuántos µs dura una trama (sin contar SYNC)?
+= {{0.77|0.96}} ±0.02 µs
 :::
 
 ## Para ir más allá
 
 - Cambia la tensión con el ENC (H5) en pasos de 1/4096.
-- Pon `MEDIO` = 1 (62,5 MHz) y mira qué dice SiDiLab.
+- Pon `MEDIO` = 1 ({{62,5|50}} MHz) y mira qué dice SiDiLab.
 
 ## Referencias
 

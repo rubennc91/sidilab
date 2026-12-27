@@ -348,6 +348,8 @@ class Sesion:
             sm("error", "El programa no está parado en un punto de parada."); return res
         if not self.solo and ms > M.MS_RENODE:
             sm("error", M.AVISO_LARGO); return res
+        if p.get("cpu") and ms > M.MS_CPU:
+            sm("error", f"Con el procesador NEORV32 cada tramo dura como mucho {M.MS_CPU:g} ms."); return res
         TOT = TOTAL_SOLO if self.solo else TOTAL_MAX
         ms = min(ms, TOT - self.t * 1e3)
         if ms <= 0 and not self.pendiente:
@@ -538,7 +540,9 @@ def inicia(proyecto):
     p = M.revisa(proyecto)
     depura = bool(((proyecto.get("depuracion") or {}) if isinstance(proyecto, dict) else {}).get("activa"))
     res = dict(ok=False, mensajes=M.comprueba_diagrama(p), uart="", trazas=None, protocolo={}, pines={}, sesion=False, depura=depura)
-    if depura and p["rtl"]:
+    if depura and p.get("cpu"):
+        res["mensajes"].append(dict(nivel="error", origen="Depuración", texto="El depurador aún no funciona con el NEORV32. Usa Simular, printf por el terminal y el analizador lógico."))
+    elif depura and p["rtl"]:
         res["mensajes"].append(dict(nivel="error", origen="Depuración", texto="El depurador es para el programa del procesador, y este proyecto es solo de PL. Usa Simular y mira las señales en el analizador lógico."))
     if depura and not shutil.which("gdb-multiarch"):
         res["mensajes"].append(dict(nivel="error", origen="Depuración", texto="Falta gdb-multiarch. Instálalo con: sudo apt install gdb-multiarch"))
@@ -558,6 +562,7 @@ def inicia(proyecto):
             if any(m["nivel"] == "error" for m in res["mensajes"]):
                 raise M.Fallo
             so = M.compila_pl(p, ips, res)
+            M.compila_rv(p, d, res)          # el programa del NEORV32 (neorv32_raw_exe.hex), si lo hay
             elf = M.compila_ps(p, ips, d, res, depura)
             s = Sesion(p, ips, ruta, so, elf, d, res, depura)
         except M.Fallo:

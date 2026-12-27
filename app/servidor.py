@@ -91,7 +91,7 @@ class H(BaseHTTPRequestHandler):
             self.responde(200, (WEB / ruta[1:]).read_bytes(), {"webp": "image/webp", "png": "image/png", "svg": "image/svg+xml"}[ruta.rsplit(".", 1)[1]])
         elif ruta == "/api/enunciados":
             self.responde(200, enunciados())
-        elif re.fullmatch(r"/enunciados/[a-z0-9-]+\.(md|json)", ruta) and (ENUN / ruta[12:]).is_file():
+        elif re.fullmatch(r"/enunciados/[a-z0-9-]+(\.(nexys4|nexys4ddr))?\.(md|json)", ruta) and (ENUN / ruta[12:]).is_file():
             self.responde(200, (ENUN / ruta[12:]).read_bytes(), "application/json; charset=utf-8" if ruta.endswith(".json") else "text/markdown; charset=utf-8")
         elif ruta == "/api/catalogo":
             self.responde(200, motor.catalogo(A.profesor))

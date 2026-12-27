@@ -1,0 +1,75 @@
+{
+ "bloques": [
+  "pines",
+  "entradas"
+ ],
+ "conexiones": [],
+ "mesa": [
+  "8ld",
+  "swt",
+  "btn"
+ ],
+ "propios": {
+  "entradas": {
+   "top": "entradas",
+   "axi": false,
+   "puertos": [
+    [
+     "ld",
+     "out",
+     8
+    ]
+   ]
+  }
+ },
+ "fuentes": {
+  "entradas": {
+   "entradas.vhd": "-- Guía H2: completa este módulo siguiendo los pasos del enunciado.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity entradas is\n  port (ld : out std_logic_vector(7 downto 0));\nend entradas;\n\narchitecture rtl of entradas is\nbegin\n  -- completar\n  ld <= (others => '0');\nend rtl;\n"
+  }
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "8ld": "JC.1",
+  "swt": "JD.1",
+  "btn": "JD.7"
+ },
+ "bdir": {
+  "8ld": true,
+  "swt": true,
+  "btn": true
+ },
+ "ins": {
+  "ms": 2,
+  "sw": 0,
+  "psw": 5,
+  "btn": [
+   [
+    0.5,
+    1.5
+   ],
+   null,
+   null,
+   null,
+   null,
+   null
+  ],
+  "pbtn": [
+   [
+    0.3,
+    0.8
+   ],
+   null,
+   null,
+   null
+  ],
+  "rebotes": true
+ },
+ "placa": "nexys4ddr"
+}

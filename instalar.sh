@@ -6,12 +6,13 @@ case "$PWD" in *" "*) echo "Copia la carpeta a una ruta sin espacios, por ejempl
 . /etc/os-release
 if [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID%%.*}" -lt 24 ]; then echo "Hace falta Ubuntu 24.04 o posterior; tienes $VERSION_ID"; exit 1; fi
 falta=""
-for c in curl git python3 make g++ ghdl verilator arm-none-eabi-gcc; do command -v $c >/dev/null || falta="$falta $c"; done
+for c in curl git python3 make g++ ghdl verilator arm-none-eabi-gcc riscv64-unknown-elf-gcc; do command -v $c >/dev/null || falta="$falta $c"; done
 [ -e /usr/lib/arm-none-eabi/newlib ] || [ -e /usr/lib/arm-none-eabi/lib/libc.a ] || falta="$falta newlib"
+[ -e /usr/lib/picolibc/riscv64-unknown-elf/include/stdio.h ] || falta="$falta picolibc"
 if [ -n "$falta" ]; then
   echo "Instalando herramientas:$falta (te pedira tu clave de Ubuntu)"
   sudo apt-get update
-  sudo apt-get install -y curl git python3 make g++ ghdl verilator gcc-arm-none-eabi libnewlib-arm-none-eabi gdb-multiarch iproute2
+  sudo apt-get install -y curl git python3 make g++ ghdl verilator gcc-arm-none-eabi libnewlib-arm-none-eabi gdb-multiarch iproute2 gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf
 fi
 mkdir -p herramientas
 if [ ! -x herramientas/renode/renode ]; then
@@ -30,5 +31,12 @@ fi
 # Instalaciones anteriores: añadir los controladores de GPIO y del temporizador (guías del itinerario de software)
 if [ ! -d herramientas/embeddedsw/XilinxProcessorIPLib/drivers/gpio ]; then
   git -C herramientas/embeddedsw sparse-checkout add XilinxProcessorIPLib/drivers/gpio XilinxProcessorIPLib/drivers/scutimer
+fi
+if [ ! -d herramientas/neorv32/rtl/core ]; then
+  echo "Descargando NEORV32 v1.14.0 (procesador RISC-V)..."
+  rm -rf herramientas/neorv32.tmp
+  git clone -q --depth 1 --branch v1.14.0 --filter=blob:none --sparse https://github.com/stnolting/neorv32.git herramientas/neorv32.tmp
+  git -C herramientas/neorv32.tmp sparse-checkout set rtl/core rtl/verilog/modules sw/lib sw/common
+  mv herramientas/neorv32.tmp herramientas/neorv32
 fi
 echo "Herramientas listas."
