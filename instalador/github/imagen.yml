@@ -1,5 +1,11 @@
 # Construye la imagen de alumno y la publica en ghcr.io al subir una etiqueta de versión (git tag v1.362 && git push origin v1.362).
 # Usa el token propio de GitHub Actions (GITHUB_TOKEN): no hace falta ninguna clave personal.
+#
+# Las capas de herramientas (todo lo anterior a COPY app) se reaprovechan de la imagen publicada (caché en línea): si se
+# rehicieran, aunque el contenido fuera el mismo, cambiaría su huella y quien tenga SiDiLab instalado tendría que descargar
+# el instalador nuevo en vez de pulsar «Actualizar ahora». Si el Dockerfile no ha cambiado desde la versión anterior y las
+# capas de herramientas salen distintas, la Action falla sin tocar :latest.
+# Lanzada a mano (workflow_dispatch) solo publica :prueba, para probarla sin cambiar lo que descargan los alumnos.
 name: Imagen
 
 on:
@@ -21,6 +27,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Sin soluciones ni entregas
         run: |
@@ -47,19 +55,53 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: sidilab:prueba
+          cache-from: type=registry,ref=${{ steps.nombre.outputs.imagen }}:latest
 
       - name: Comprobar la imagen
         run: |
           docker run --rm --entrypoint sh sidilab:prueba -c 'test ! -e /app/soluciones && test -f /app/LICENSE && test -d /opt/neorv32 && test -x /opt/renode/renode && python3 -c "import motor, importa"'
           docker image inspect sidilab:prueba --format 'Tamaño: {{.Size}} bytes'
 
-      - name: Publicar
+      - name: Publicar en :prueba
         uses: docker/build-push-action@v6
         with:
           context: .
           target: alumno
           platforms: linux/amd64
           push: true
-          tags: |
-            ${{ steps.nombre.outputs.imagen }}:latest
-            ${{ steps.nombre.outputs.imagen }}:${{ github.ref_type == 'tag' && github.ref_name || 'manual' }}
+          tags: ${{ steps.nombre.outputs.imagen }}:prueba
+          cache-from: type=registry,ref=${{ steps.nombre.outputs.imagen }}:latest
+          cache-to: type=inline
+
+      - name: Las herramientas no cambian si no cambia el Dockerfile
+        env:
+          IMAGEN: ${{ steps.nombre.outputs.imagen }}
+        run: |
+          capas() {  # huellas de las capas de linux/amd64 de la etiqueta $1, una por línea
+            python3 - "$IMAGEN" "$1" <<'PY'
+          import json, subprocess, sys
+          imagen, etiqueta = sys.argv[1:]
+          raw = lambda ref: json.loads(subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw", ref], capture_output=True, text=True, check=True).stdout)
+          m = raw(f"{imagen}:{etiqueta}")
+          if "manifests" in m:
+              m = raw(imagen + "@" + next(x["digest"] for x in m["manifests"] if x.get("platform", {}).get("architecture") == "amd64"))
+          print("\n".join(l["digest"] for l in m["layers"]))
+          PY
+          }
+          # Capas de herramientas: las anteriores a COPY app (ubuntu y los RUN del Dockerfile)
+          N=$(sed -n '1,/^COPY app/p' Dockerfile | grep -c '^\(FROM\|RUN\)')
+          capas latest | head -n "$N" > antes.txt
+          capas prueba | head -n "$N" > ahora.txt
+          echo "Capas de herramientas comparadas: $N"
+          if cmp -s antes.txt ahora.txt; then echo "Herramientas iguales: basta con «Actualizar ahora»."; exit 0; fi
+          ANTERIOR=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
+          if [ -n "$ANTERIOR" ] && git diff --quiet "$ANTERIOR" HEAD -- Dockerfile; then
+            echo "::error::Las capas de herramientas han cambiado sin cambiar el Dockerfile (desde $ANTERIOR): no se publica :latest."
+            diff antes.txt ahora.txt || true
+            exit 1
+          fi
+          echo "::warning::Herramientas nuevas (cambió el Dockerfile): quien tenga SiDiLab instalado tendrá que descargar el instalador nuevo."
+
+      - name: Publicar la versión
+        if: github.ref_type == 'tag'
+        run: docker buildx imagetools create -t "${{ steps.nombre.outputs.imagen }}:latest" -t "${{ steps.nombre.outputs.imagen }}:${{ github.ref_name }}" "${{ steps.nombre.outputs.imagen }}:prueba"

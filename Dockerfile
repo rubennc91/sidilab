@@ -3,7 +3,9 @@
 #   docker build --target profesor -t sidilab-profesor .       (con soluciones y pruebas)
 #   docker run --rm -p 127.0.0.1:8000:8000 sidilab
 #   docker run --rm -p 127.0.0.1:8000:8000 sidilab-profesor --profesor
-FROM ubuntu:24.04 AS profesor
+# Ubuntu fijado por su huella: si cambiara, se rehacen todas las capas de herramientas y quien tenga SiDiLab instalado
+# tendría que reinstalar en vez de pulsar «Actualizar ahora» (instalador/github/imagen.yml lo comprueba).
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS profesor
 # Sin paquetes recomendados y solo con la biblioteca ARM del Cortex-A9 (thumb/v7-a+fp/hard): de 5 GB a una fracción.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git python3 make g++ ghdl ghdl-mcode verilator gcc-arm-none-eabi libnewlib-arm-none-eabi gdb-multiarch iproute2 libicu74 \
  && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* \
