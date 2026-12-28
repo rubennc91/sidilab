@@ -17,7 +17,7 @@ AVISO_LARGO = ("Con Renode (la PS usa AXI, interrupciones o el terminal) cada tr
 
 # Cada IP: direccion fija, puertos externos (nombre, direccion, ancho), interrupcion y ficheros.
 IPS = {
-    "axi_ad1": dict(base=0x43C00000, irq=True, ficheros=["ad1_ctrl.vhd", "axi_ad1.vhd"], conector="PMOD",
+    "axi_ad1": dict(base=0x43C00000, irq=True, ficheros=["ad1_ctrl.vhd", "muestreo.vhd", "axi_ad1.vhd"], conector="PMOD",
                     puertos=[("ad1_cs", "out", 1), ("ad1_sclk", "out", 1), ("ad1_d0", "in", 1), ("ad1_d1", "in", 1)]),
     "axi_da2": dict(base=0x43C10000, irq=False, ficheros=["da2_ctrl.vhd", "axi_da2.vhd"], conector="PMOD",
                     puertos=[("da2_sync", "out", 1), ("da2_sclk", "out", 1), ("da2_dina", "out", 1), ("da2_dinb", "out", 1)]),
@@ -170,7 +170,7 @@ def revisa(p):
     bloques = set(orden)
     if bloques - BLOQUES - set(propios):
         raise ErrorProyecto("Hay bloques desconocidos en el diagrama")
-    propios = {k: dict(top=v.get("top") or None) for k, v in propios.items() if k in bloques}
+    propios = {k: dict(top=v.get("top") or None, base=_base_fija(k, v.get("base")), xgpio=_xgpio(k, v.get("xgpio"))) for k, v in propios.items() if k in bloques}
     if "ps7" in bloques and CPU in bloques:
         raise ErrorProyecto("Usa un solo procesador: el ZYNQ7 o el NEORV32")
     con = [tuple(c) for c in p.get("conexiones", []) if isinstance(c, (list, tuple)) and len(c) == 2]
@@ -192,7 +192,7 @@ def revisa(p):
         for n, txt in fs.items():
             if not re.fullmatch({"ps7": r"[A-Za-z]\w{0,60}\.(c|h)", CPU: r"[A-Za-z]\w{0,60}\.(c|h)", "pines": re.escape(XDC)}.get(blo, r"[A-Za-z]\w{0,60}\.vhdl?"), n):
                 raise ErrorProyecto(f"Nombre de fichero no admitido: {n}")
-            if n.lower() in ("sistema.vhd", "xparameters.h", "xparameters_base.h", "xbus.h", "sidilab_neorv32.vhd"):
+            if n.lower() in ("sistema.vhd", "xparameters.h", "xparameters_base.h", "xbus.h", "sidilab_neorv32.vhd", "sidilab_axi_gpio.vhd", "xgpio_g.c", "xgpio_sinit.c"):
                 raise ErrorProyecto(f"{n} lo genera SiDiLab; usa otro nombre")
             if any(n.lower() == m.lower() for g in fuentes.values() for m in g):
                 raise ErrorProyecto(f"Hay dos ficheros llamados {n}")
@@ -261,6 +261,24 @@ def revisa(p):
                 baudios=int(_num(ins.get("baudios", 115200), 300, 3_000_000, "Velocidad del terminal (baudios)")), placa=PLACA["id"],
                 ms=_num(ins.get("ms", 3), 0.1, MS_MAX, "Duración (ms)"), propios=propios, orden=[b for b in orden if b in propios],
                 fclk=int(round(fclk * 1e6)), rtl=rtl, cpu=CPU in bloques, D=None)
+
+
+def _base_fija(k, v):
+    """Dirección AXI de un componente importado de Vivado (la de su Address Editor), o None si la elige SiDiLab."""
+    if v is None:
+        return None
+    if not isinstance(v, int) or v % 0x10000 or not BASE_AXI <= v < BASE_AXI + 0x400000:
+        raise ErrorProyecto(f"Componente {k}: dirección AXI no válida (bloques de 64 KB desde 0x{BASE_AXI:08X})")
+    return v
+
+
+def _xgpio(k, v):
+    """AXI GPIO importado de Vivado (envoltorio de sidilab_axi_gpio): datos para la tabla del controlador xgpio."""
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        raise ErrorProyecto(f"Componente {k}: datos del AXI GPIO no válidos")
+    return dict(doble=bool(v.get("doble")), irq=bool(v.get("irq")))
 
 
 def _conexion_propia(c, propios):
@@ -378,10 +396,19 @@ def diseno(p, res):
         raise Fallo
     # Direcciones: como el Address Editor de Vivado, bloques de 64 KB desde 0x43C00000 que no usen los módulos de SiDiLab
     usadas = {IPS[i]["base"] for i in activas(p)}
+    for b in p["orden"]:
+        f = p["propios"][b].get("base")
+        if f is not None and D["ifz"][b]["axi"]:
+            if f in usadas:
+                err(f"{b}: la dirección 0x{f:08X} ya la usa otro módulo."); continue
+            usadas.add(f); D["base"][b] = f
+    if any(x["nivel"] == "error" for x in m):
+        raise Fallo
     dirs = iter(a for a in range(BASE_AXI, BASE_AXI + 0x400000, 0x10000) if a not in usadas)
     for b in p["orden"]:
-        if D["ifz"][b]["axi"]:
+        if D["ifz"][b]["axi"] and b not in D["base"]:
             D["base"][b] = next(dirs)
+    D["base"] = dict(sorted(D["base"].items(), key=lambda x: p["orden"].index(x[0])))
     for k, b in enumerate(x for x in p["orden"] if x in D["wb"]):
         D["wbbase"][b] = XBUS_BASE + k * 0x10000
     for (b, n), nombre in sorted(D["sin"].items()):
@@ -540,16 +567,49 @@ def genera_xparameters(p, ips):
             continue
         s += [f"#define XPAR_{i.upper()}_0_S_AXI_BASEADDR 0x{IPS[i]['base']:08X}", f"#define XPAR_{i.upper()}_0_S_AXI_HIGHADDR 0x{IPS[i]['base']+0xFFFF:08X}"]
     D = p.get("D") or {}
+    gp = gpios(p, ips)
     for n, (b, base) in enumerate(D.get("base", {}).items()):
         B, I = b.upper(), D["ifz"][b]["axi"]["nombre"]
+        if b in gp:      # nombres del xparameters.h de Vivado para un AXI GPIO
+            g = gp[b]
+            s += ["", f"/* Definitions for peripheral {B} (AXI GPIO importado de Vivado) */", f"#define XPAR_{B}_DEVICE_ID {g['id']}", f"#define XPAR_{B}_BASEADDR 0x{base:08X}",
+                  f"#define XPAR_{B}_HIGHADDR 0x{base + 0xFFFF:08X}", f"#define XPAR_{B}_INTERRUPT_PRESENT {int(g['irq'])}", f"#define XPAR_{B}_IS_DUAL {int(g['doble'])}"]
+            continue
         s += ["", f"/* Definitions for peripheral {B} */", f"#define XPAR_{B}_DEVICE_ID {n}",
               f"#define XPAR_{B}_{I}_BASEADDR 0x{base:08X}", f"#define XPAR_{B}_{I}_HIGHADDR 0x{base + 0xFFFF:08X}"]
+    if gp:       # tabla de configuración del controlador xgpio (xgpio_g.c), como la que genera Vitis
+        s += ["", "/* Controlador xgpio */", f"#define XPAR_XGPIO_NUM_INSTANCES {len(gp)}"]
+        for g in sorted(gp.values(), key=lambda g: g["id"]):
+            s += [f"#define XPAR_GPIO_{g['id']}_DEVICE_ID {g['id']}", f"#define XPAR_GPIO_{g['id']}_BASEADDR 0x{g['base']:08X}", f"#define XPAR_GPIO_{g['id']}_HIGHADDR 0x{g['base'] + 0xFFFF:08X}",
+                  f"#define XPAR_GPIO_{g['id']}_INTERRUPT_PRESENT {int(g['irq'])}", f"#define XPAR_GPIO_{g['id']}_IS_DUAL {int(g['doble'])}"]
     s.append("")
     for i, n in irqs(p, ips).items():
         if i == "axi_gpio":
             s.append(f"#define XPAR_FABRIC_AXI_GPIO_0_IP2INTC_IRPT_INTR {n}U")
         s.append(f"#define XPAR_FABRIC_{i.upper()}_0_IRQ_INTR {n}U" if isinstance(i, str) else f"#define XPAR_FABRIC_{i[0].upper()}_{i[1].upper()}_INTR {n}U")
     return "\n".join(s + ["", "#endif", ""])
+
+
+def gpios(p, ips):
+    """{bloque: datos} de los AXI GPIO del proyecto para el controlador xgpio: el cerrado de SiDiLab y los importados de Vivado."""
+    r = {}
+    if "axi_gpio" in ips:
+        r["axi_gpio"] = dict(id=0, base=IPS["axi_gpio"]["base"], irq=True, doble=True)
+    for b, base in ((p.get("D") or {}).get("base") or {}).items():
+        x = p["propios"][b].get("xgpio")
+        if x:
+            r[b] = dict(id=len(r), base=base, **x)
+    return r
+
+
+def xgpio_g(p, ips):
+    """xgpio_g.c del proyecto (como el de Vitis), o None si no hay ningún AXI GPIO."""
+    gp = gpios(p, ips)
+    if not gp:
+        return None
+    filas = ",\n".join(f"\t{{ XPAR_GPIO_{g['id']}_DEVICE_ID, XPAR_GPIO_{g['id']}_BASEADDR, XPAR_GPIO_{g['id']}_INTERRUPT_PRESENT, XPAR_GPIO_{g['id']}_IS_DUAL }}"
+                       for g in sorted(gp.values(), key=lambda g: g["id"]))
+    return f'/* Generado por SiDiLab. */\n#include "xparameters.h"\n#include "xgpio.h"\n\nXGpio_Config XGpio_ConfigTable[XPAR_XGPIO_NUM_INSTANCES] = {{\n{filas}\n}};\n'
 
 
 def mapa_axi(p, ips):
@@ -601,7 +661,7 @@ def bsp():
     """Compila una sola vez las librerias de Xilinx 2019.2 (y otra vez si cambian las fuentes propias del BSP)."""
     s = ESW / "lib/bsp/standalone/src"; d = ESW / "XilinxProcessorIPLib/drivers"
     fs = [*s.glob("common/*.c"), *s.glob("arm/common/*.c"), *s.glob("arm/common/gcc/*.c"), *s.glob("arm/cortexa9/*.c"), *s.glob("arm/cortexa9/gcc/*.S"),
-          *d.glob("scugic/src/*.c"), d / "uartps/src/xuartps_hw.c", *d.glob("gpio/src/*.c"), *d.glob("scutimer/src/*.c"), AQUI / "bsp/io.c", AQUI / "bsp/compat_gic.c", AQUI / "bsp/platform.c"]
+          *d.glob("scugic/src/*.c"), d / "uartps/src/xuartps_hw.c", *(f for f in d.glob("gpio/src/*.c") if f.name not in ("xgpio_g.c", "xgpio_sinit.c")), *d.glob("scutimer/src/*.c"), AQUI / "bsp/io.c", AQUI / "bsp/compat_gic.c", AQUI / "bsp/platform.c"]
     if len(fs) < 20:
         raise RuntimeError(f"No encuentro las librerías de Xilinx en {ESW} (variable EMBEDDEDSW)")
     h = hashlib.sha256(" ".join(map(str, fs)).encode())
@@ -649,6 +709,12 @@ def lee_xdc(txt, puertos):
             di("error", "No entiendo el puerto: escribe [get_ports { nombre }].", n); continue
         po = g[1] or g[2]
         if po not in puertos:
+            # con el procesador, lo que se une a EXT se llama como con «Make External» de Vivado: led -> led_0
+            nom, idx = re.fullmatch(r"(.*?)(\[\d+\])?", po).groups()
+            pista = sorted({x.split("[")[0] for x in puertos if re.fullmatch(re.escape(nom) + r"_\d+", x.split("[")[0], re.I)})
+            if pista:
+                di("aviso", f"El puerto {po} no existe en tu diseño: al unir {nom} a EXT en el diagrama se llama {' o '.join(pista)}, como con «Make External» en Vivado (el diagrama lo muestra junto al puerto)."
+                            f" Escribe {pista[0]}{idx or ''} en esta línea.", n); continue
             di("aviso", f"El puerto {po} no existe en tu diseño (o no lo has unido a los pines en el diagrama).", n); continue
         if "IOSTANDARD" in l:
             iost.add(po)
@@ -923,7 +989,7 @@ def drivers(p):
     """Drivers como los de Vivado para cada IP AXI propio: {fichero: texto}."""
     r = {}
     for b, I in ((p.get("D") or {}).get("ifz") or {}).items():
-        if I["axi"]:
+        if I["axi"] and not (p.get("propios", {}).get(b) or {}).get("xgpio"):      # un AXI GPIO importado usa el controlador xgpio de Xilinx
             r.update(CO.driver(I["ip"], I["axi"]["nombre"], I["registros"]))
     return r
 
@@ -967,6 +1033,8 @@ def compila_pl(p, ips, res):
     vhd = {n: t for i in [*ips, *(p.get("D") or {}).get("ifz", {})] if i != CPU for n, t in p["fuentes"].get(i, {}).items() if not IPS.get(i, {}).get("cerrado")}
     if p.get("cpu"):
         vhd["sidilab_neorv32.vhd"] = (AQUI / "modulos" / "cerrados" / "sidilab_neorv32.vhd").read_text(encoding="utf-8")
+    if any(re.search(r"\bsidilab_axi_gpio\b", t, re.I) for t in vhd.values()):     # AXI GPIO de un proyecto importado de Vivado
+        vhd["sidilab_axi_gpio.vhd"] = (AQUI / "modulos" / "cerrados" / "sidilab_axi_gpio.vhd").read_text(encoding="utf-8")
     for i in ips:
         if IPS[i].get("cerrado"):    # IP cerrado: siempre la versión del servidor, nunca lo que mande el navegador
             vhd.update({f: (AQUI / "modulos" / "cerrados" / f).read_text(encoding="utf-8") for f in IPS[i]["ficheros"]})
@@ -1142,6 +1210,12 @@ def compila_ps(p, ips, d, res, depura=False):
     for n, t in gen.items():
         if not any(n.lower() == x.lower() for x in fs):
             (sw / n).write_text(t, encoding="utf-8")
+    tabla = xgpio_g(p, ips)
+    if tabla:    # el controlador xgpio con la tabla de este proyecto (en Vitis va en el BSP)
+        gen["xgpio_g.c"] = tabla
+        gen["xgpio_sinit.c"] = (ESW / "XilinxProcessorIPLib/drivers/gpio/src/xgpio_sinit.c").read_text(encoding="utf-8")
+        for n in ("xgpio_g.c", "xgpio_sinit.c"):
+            (sw / n).write_text(gen[n], encoding="utf-8")
     cc = _cc(); cc.insert(1, f"-I{sw}")
     if depura:      # como la configuración Debug de Vitis: sin optimizar y con información de depuración
         cc = [x for x in cc if x != "-O2"] + ["-O0", "-g3"]
@@ -1815,4 +1889,6 @@ def _catalogo(profesor):
                                              banco=dict(ad1=None, da2=None, g1=None, gm1=None, s1=None, m1=None, s2=None, m2=None),
                                              ins=dict(ms=36, sw=0, psw=0, btn=[None] * 4)))
     pl = {i: dict(placas.publica(q), plantilla=lee("modulos", q["xdc_rtl"])) for i in placas.disponibles() for q in [placas.carga(i)]}
-    return dict(plantillas=r, soluciones=sol, ejemplos=ej, xdc_rtl=lee("modulos", PLACA["xdc_rtl"]), placa=placas.publica(PLACA), placas=pl, placa_defecto=PLACA_DEFECTO)
+    # ext_reservados: nombres que el motor no da a los puertos unidos a EXT (los de los IP); la web calcula con ellos
+    # el nombre {puerto}_{k} que muestra en el diagrama, con la misma regla que generar()
+    return dict(plantillas=r, soluciones=sol, ejemplos=ej, ext_reservados=sorted({n.lower() for i in IPS for n, _, _ in IPS[i]["puertos"]}), xdc_rtl=lee("modulos", PLACA["xdc_rtl"]), placa=placas.publica(PLACA), placas=pl, placa_defecto=PLACA_DEFECTO)

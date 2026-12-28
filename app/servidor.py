@@ -3,6 +3,7 @@ import re, argparse, json, os, sys, threading, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import motor
 import sesion
+import importa
 
 arg = argparse.ArgumentParser(description="SiDiLab URJC: laboratorio virtual de diseño digital con FPGA")
 arg.add_argument("--puerto", type=int, default=8000)
@@ -95,6 +96,8 @@ class H(BaseHTTPRequestHandler):
             self.responde(200, (ENUN / ruta[12:]).read_bytes(), "application/json; charset=utf-8" if ruta.endswith(".json") else "text/markdown; charset=utf-8")
         elif ruta == "/api/catalogo":
             self.responde(200, motor.catalogo(A.profesor))
+        elif ruta == "/vivado/exportar_sidilab.tcl":
+            self.responde(200, (motor.AQUI / "vivado" / "exportar_sidilab.tcl").read_bytes(), "application/octet-stream")
         elif ruta == "/api/version":
             self.responde(200, ACTU)
         else:
@@ -104,7 +107,7 @@ class H(BaseHTTPRequestHandler):
         if not self.local():
             return
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 3_000_000 or "application/json" not in (self.headers.get("Content-Type") or ""):
+        if n > (45_000_000 if self.path == "/api/importa" else 3_000_000) or "application/json" not in (self.headers.get("Content-Type") or ""):
             return self.responde(400, {"error": "Petición no válida"})
         try:
             p = json.loads(self.rfile.read(n))
@@ -114,7 +117,7 @@ class H(BaseHTTPRequestHandler):
                 self.responde(200, {"ok": True})
                 return reinicia_para_actualizar()
             f = {"/api/simular": motor.simula, "/api/generados": motor.generados,
-                 "/api/plantilla": motor.plantilla, "/api/sesion/iniciar": sesion.inicia, "/api/sesion/avanzar": sesion.avanza, "/api/sesion/parar": sesion.para, "/api/sesion/pulsa": sesion.pulsa, "/api/interfaz": lambda q: motor.interfaz(q.get("fuentes") if isinstance(q, dict) else None, q.get("top") if isinstance(q, dict) else None)}.get(self.path)
+                 "/api/plantilla": motor.plantilla, "/api/importa": importa.importa, "/api/sesion/iniciar": sesion.inicia, "/api/sesion/avanzar": sesion.avanza, "/api/sesion/parar": sesion.para, "/api/sesion/pulsa": sesion.pulsa, "/api/interfaz": lambda q: motor.interfaz(q.get("fuentes") if isinstance(q, dict) else None, q.get("top") if isinstance(q, dict) else None)}.get(self.path)
             if not f:
                 return self.responde(404, {"error": "No existe"})
             self.responde(200, f(p))

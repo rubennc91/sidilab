@@ -1,0 +1,65 @@
+# Construye la imagen de alumno y la publica en ghcr.io al subir una etiqueta de versión (git tag v1.362 && git push origin v1.362).
+# Usa el token propio de GitHub Actions (GITHUB_TOKEN): no hace falta ninguna clave personal.
+name: Imagen
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: imagen
+  cancel-in-progress: false
+
+jobs:
+  imagen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sin soluciones ni entregas
+        run: |
+          test ! -e app/soluciones || { echo "app/soluciones no debe estar en el repositorio"; exit 1; }
+          test -z "$(find . -name '*.zip' -not -path './.git/*')" || { echo "Hay ficheros .zip"; exit 1; }
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Nombre de la imagen
+        id: nombre
+        run: echo "imagen=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Construir (sin publicar todavía)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: alumno
+          platforms: linux/amd64
+          load: true
+          tags: sidilab:prueba
+
+      - name: Comprobar la imagen
+        run: |
+          docker run --rm --entrypoint sh sidilab:prueba -c 'test ! -e /app/soluciones && test -f /app/LICENSE && test -d /opt/neorv32 && test -x /opt/renode/renode && python3 -c "import motor, importa"'
+          docker image inspect sidilab:prueba --format 'Tamaño: {{.Size}} bytes'
+
+      - name: Publicar
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: alumno
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.nombre.outputs.imagen }}:latest
+            ${{ steps.nombre.outputs.imagen }}:${{ github.ref_type == 'tag' && github.ref_name || 'manual' }}

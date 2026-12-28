@@ -46,7 +46,6 @@ architecture rtl of axi_ad1 is
   -- 0x8 DATOS    canal 1 en 27..16, canal 0 en 11..0
   -- 0xC ESTADO   bit 0: dato nuevo; escribir cualquier valor lo borra
   signal ctrl, periodo : std_logic_vector(31 downto 0);
-  signal cuenta        : unsigned(31 downto 0);
   signal inicio, fin, nuevo : std_logic;
   signal dato0, dato1, reg0, reg1 : std_logic_vector(11 downto 0);
 begin
@@ -58,23 +57,21 @@ begin
       inicio => inicio, fin => fin, dato0 => dato0, dato1 => dato1,
       cs => ad1_cs, sclk => ad1_sclk, d0 => ad1_d0, d1 => ad1_d1);
 
+  --------------------------------------------- Temporizador de muestreo
+  temporizador : entity work.muestreo
+    port map (
+      clk => s_axi_aclk, rst_n => s_axi_aresetn,
+      en => ctrl(0), periodo => periodo, inicio => inicio);
+
   ------------------------------------------------- Registros de este modulo
   registros : process (s_axi_aclk)
   begin
     if rising_edge(s_axi_aclk) then
       if s_axi_aresetn = '0' then
         ctrl <= (others => '0'); periodo <= std_logic_vector(to_unsigned(500, 32));
-        cuenta <= (others => '0'); inicio <= '0'; nuevo <= '0';
+        nuevo <= '0';
         reg0 <= (others => '0'); reg1 <= (others => '0');
       else
-        inicio <= '0';
-        if ctrl(0) = '0' then
-          cuenta <= (others => '0');
-        elsif cuenta + 1 >= unsigned(periodo) then
-          cuenta <= (others => '0'); inicio <= '1';
-        else
-          cuenta <= cuenta + 1;
-        end if;
         if escribe = '1' then
           case axi_awaddr(3 downto 2) is
             when "00" => ctrl    <= s_axi_wdata;

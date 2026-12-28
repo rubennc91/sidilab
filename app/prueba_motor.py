@@ -589,10 +589,33 @@ if __name__ == "__main__":
     assert q and q["linea"] == 117 and any(v["nombre"] == "c" and "57" in v["valor"] for v in q["variables"]), q
     sesion.para()
     print(f"    depuración: parada, paso, salida, expresiones y puntos nuevos entre tramos correctos (t={r['t1']:.2f} ms)")
-    i = motor.interfaz({"AXI_AD1_0.vhd": sol["axi_ad1"]["axi_ad1.vhd"], "ad1_ctrl.vhd": sol["axi_ad1"]["ad1_ctrl.vhd"], "tb.vhd": "entity tb is end;\narchitecture a of tb is begin u: entity work.axi_ad1; end;"})
+    i = motor.interfaz({"AXI_AD1_0.vhd": sol["axi_ad1"]["axi_ad1.vhd"], "ad1_ctrl.vhd": sol["axi_ad1"]["ad1_ctrl.vhd"], "muestreo.vhd": sol["axi_ad1"]["muestreo.vhd"], "tb.vhd": "entity tb is end;\narchitecture a of tb is begin u: entity work.axi_ad1; end;"})
     assert i["ok"] and i["superiores"] == ["axi_ad1"] and i["componentes"][0]["axi"] == "S_AXI" and ["irq", "out", 1] in i["componentes"][0]["puertos"], i
     for mal in (dict(bloques=["x"]), dict(bloques=["ps7"], fuentes=dict(ps7={"../a.c": ""})), dict(bloques=["ps7"], conexiones=[["ps7.M_AXI", "x.y"]]),
                 dict(bloques=["ps7", "sistema"], propios={"sistema": {}}), dict(bloques=["ps7", "a"], propios={"a": {}}, fuentes={"a": {"../x.vhd": ""}})):
         try: motor.simula(mal); raise SystemExit("debía rechazarse")
         except motor.ErrorProyecto as e: print("    rechazado:", e)
+    # Importar de Vivado: el block design de soluciones/importa/libre (IP propia axi_ssd y AXI GPIO con 8 entradas, Vivado 2019.2)
+    import base64, importa
+    D = motor.AQUI / "soluciones" / "importa" / "libre"
+    if D.is_dir():
+        r = importa.importa(dict(ficheros=[dict(nombre=n, datos=base64.b64encode((D / n).read_bytes()).decode()) for n in ("sidilab_exportado.zip", "main.c")]))
+        assert r["ok"], r["mensajes"]
+        q = r["proyecto"]; pr = q["propios"]
+        assert q["bloques"] == ["ps7", "axi_gpio_0", "axi_ssd_0", "pines"] and q["fclk"] == 50, q["bloques"]
+        assert pr["axi_ssd_0"]["base"] == 0x43C00000 and "base" not in pr["axi_gpio_0"] and pr["axi_gpio_0"]["xgpio"] == dict(doble=False, irq=True), pr
+        assert ["axi_gpio_0.ip2intc_irpt", "ps7.IRQ_F2P"] in q["conexiones"] and "gpio_io_i_0[7]" in q["fuentes"]["pines"]["zybo.xdc"], q["conexiones"]
+        assert any("0x41200000" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+        s = dict(bloques=q["bloques"], conexiones=q["conexiones"], fuentes=q["fuentes"], ps7=dict(fclk=q["fclk"]), banco={"ssd": "JC.1"},
+                 propios={b: {k: v[k] for k in ("top", "base", "xgpio") if k in v} for b, v in pr.items()}, instrumentos=dict(ms=1.5, sw=0b0101))
+        x = motor.generados(s)["xparameters.h"]
+        assert "XPAR_AXI_GPIO_0_BASEADDR 0x43C10000" in x and "XPAR_XGPIO_NUM_INSTANCES 1" in x and "XPAR_AXI_SSD_0_S00_AXI_BASEADDR 0x43C00000" in x, x
+        r = corre("proyecto importado de Vivado", s); sg = r["trazas"]["senales"]
+        SEG = {0x3F: 0, 0x6D: 5}; v = {}
+        for _, d in r["trazas"]["digital"][-40:]:
+            v[d >> sg.index("c_0") & 1] = SEG.get(sum((d >> sg.index(f"seg_0{i}") & 1) << i for i in range(7)))
+        assert v == {0: 5, 1: 0}, v
+        mal = importa.importa(dict(ficheros=[dict(nombre="x.zip", datos=base64.b64encode(b"no").decode())]))
+        assert not mal["ok"] and "zip" in mal["mensajes"][0]["texto"], mal
+        print("    importar de Vivado: block design con IP propia y AXI GPIO; los interruptores (0101) salen en el display (05)")
     print("TODO OK")

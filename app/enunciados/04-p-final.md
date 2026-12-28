@@ -38,7 +38,7 @@ El reparto de tareas entre la lógica programable (PL) y el procesador (PS) es u
 |---|---|---|
 | Generador de muestras | PS (C) o PL (RAM + AddrCtrl) | Produce la señal digital |
 | `axi_da2` + `da2_ctrl` | PL | Envía las muestras al DAC |
-| `axi_ad1` + `ad1_ctrl` | PL | Muestrea a fs = f(clk) / PERIODO y avisa por interrupción |
+| `axi_ad1` + `muestreo` + `ad1_ctrl` | PL | Muestrea a fs = f(clk) / PERIODO y avisa por interrupción |
 | Procesamiento | PS y después PL | Calcula MAV, RMS y frecuencia |
 | Interfaz de usuario | PS | Menú y resultados por el terminal serie |
 

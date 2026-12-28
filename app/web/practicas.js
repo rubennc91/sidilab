@@ -1,7 +1,7 @@
 /* Prácticas y retos: lista los enunciados de app/enunciados (Markdown), los muestra y corrige sus cuestionarios.
    Formato del Markdown y de los cuestionarios: ver app/enunciados/README.md. */
 function crearPracticas(op={}){
- const $=id=>document.getElementById(id),dlg=$('d-pra'),lista=$('pra-lista'),art=$('pra-art');
+ const $=id=>document.getElementById(id),dlg=$('d-pra'),lista=$('pra-lista'),art=$('pra-art');art.setAttribute('aria-label','Texto de la guía');
  const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
  let docs=[],actual=null,plVista=null;
  const PL=()=>op.placa?.()||'zybo',NOMPL={zybo:'Zybo Z7-10',nexys4:'Nexys 4',nexys4ddr:'Nexys 4 DDR'};
@@ -47,13 +47,18 @@ function crearPracticas(op={}){
   try{const r=await fetch('/enunciados/'+id+'.md');if(!r.ok)throw 0;const doc=docs.find(x=>x.id==id),pl=PL(),vale=placasDe(doc).includes(pl),plp=vale?pl:placasDe(doc)[0];
    const lista=placasDe(doc).map(x=>NOMPL[x]||x),y=l=>l.length>1?l.slice(0,-1).join(', ')+' y la '+l[l.length-1]:l[0];
    const aviso=!vale?`<p class="sub">Esta guía es para la <strong>${esc(y(lista))}</strong>${lista.length>1?`: ves la versión de la ${esc(NOMPL[plp]||plp)},`:''} y su proyecto de partida cambia a esa placa.</p>`:(lista.length>1?`<p class="sub">Versión para la <strong>${esc(NOMPL[plp]||plp)}</strong>. Para ver la de otra placa, cámbiala en el banco y vuelve a abrir la guía.</p>`:'');
-   art.innerHTML=aviso+(doc?.partida?`<p class="partida"><button type="button" data-partida="${esc(id)}" data-placa="${esc(plp)}">Abrir el proyecto de partida${placasDe(doc).length>1?' ('+esc(NOMPL[plp]||plp)+')':''}</button> <small>Sustituye el proyecto abierto; después podrás volver a él desde los mensajes.</small></p>`:'')+md(variante(await r.text(),vale?pl:plp));art.querySelectorAll('form.test').forEach(carga);art.scrollTop=0;const h=art.querySelector('h2');if(h){h.tabIndex=-1;h.focus()}}catch{art.innerHTML='<p>No se pudo cargar el enunciado.</p>'}}
+   op.abierta?.(doc);$('pra-pes').hidden=false;art.innerHTML=aviso+(doc?.partida?`<p class="partida"><button type="button" data-partida="${esc(id)}" data-placa="${esc(plp)}">Abrir el proyecto de partida${placasDe(doc).length>1?' ('+esc(NOMPL[plp]||plp)+')':''}</button> <small>Sustituye el proyecto abierto; después podrás volver a él desde los mensajes.</small></p>`:'')+md(variante(await r.text(),vale?pl:plp));art.querySelectorAll('form.test').forEach(carga);art.scrollTop=0;const h=art.querySelector('h2');if(h){h.tabIndex=-1;h.focus()}}catch{art.innerHTML='<p>No se pudo cargar el enunciado.</p>'}}
  const GRUPOS=[['hw','Solo hardware (VHDL)'],['nexys','Periféricos de la Nexys (VHDL)'],['sw','Solo software (C)'],['mixto','Diseño mixto (hardware y software)'],['plantilla','Para el profesorado']],grupo=x=>x.tipo=='plantilla'?'plantilla':x.itinerario||'mixto';
- async function muestra(){if(!dlg.open)dlg.showModal();if(!docs.length){try{docs=await(await fetch('/api/enunciados')).json()}catch{docs=[]}
+ const cuerpo=dlg.querySelector('.pra-cuerpo');
+ function enPestana(v){if(art.parentNode!=v)v.append(art)}
+ async function muestra(){if(art.parentNode!=cuerpo)cuerpo.append(art);if(!dlg.open)dlg.showModal();if(!docs.length){try{docs=await(await fetch('/api/enunciados')).json()}catch{docs=[]}
    lista.innerHTML=GRUPOS.map(([t,n])=>{const num=x=>x.codigo?+x.codigo.replace(/\D/g,''):1e9,d=docs.filter(x=>grupo(x)==t).sort((a,b)=>num(a)-num(b)||(a.id<b.id?-1:1));return d.length?`<h3>${n}</h3><ul>${d.map(x=>`<li><button type="button" data-id="${esc(x.id)}" aria-current="false"><span>${x.codigo?esc(x.codigo)+'. ':''}${esc(x.titulo)}</span>${x.nivel?`<small>${esc(x.nivel)}${x.duracion?' · '+esc(x.duracion):''}</small>`:''}</button></li>`).join('')}</ul>`:''}).join('')||'<p>No hay enunciados.</p>'}
   if(actual&&plVista!=PL())abre(actual);
   if(!actual&&docs[0])abre(docs.find(x=>grupo(x)=='hw')?.id||docs[0].id)}
  lista.addEventListener('click',e=>{const b=e.target.closest('button[data-id]');if(b)abre(b.dataset.id)});
  $('pra-cierra').onclick=()=>dlg.close();
- return{muestra,md}
+ $('pra-pes').onclick=()=>{dlg.close();op.pestana?.()};
+ $('gui-otra').onclick=()=>muestra();
+ dlg.addEventListener('close',()=>{if(!$('t-gui')?.hidden&&$('t-gui').getAttribute('aria-selected')=='true')enPestana($('v-gui'))});
+ return{muestra,md,enPestana}
 }

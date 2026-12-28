@@ -54,25 +54,64 @@ var
 begin
   if not Exec(ExpandConstant('{sys}\wsl.exe'), Param, '', SW_HIDE, ewWaitUntilTerminated, R) then
     R := -1;
+  Log('wsl.exe ' + Param + ' -> ' + IntToStr(R));
   Result := R;
+end;
+
+// Ejecuta wsl.exe como administrador (Windows lo pide) y espera. ShellExec no desactiva la redirección de 32 bits como Exec:
+// con {sys} buscaría en SysWOW64, donde no hay wsl.exe (error 2), así que va por {sysnative}. No se mira su código de salida:
+// --install puede devolver distinto de 0 aunque haya funcionado (falta reiniciar); se vuelve a comprobar después.
+function WslAdmin(const Param: String): Boolean;
+var
+  R: Integer;
+begin
+  Result := ShellExec('runas', ExpandConstant('{sysnative}\wsl.exe'), Param, '', SW_SHOW, ewWaitUntilTerminated, R);
+  Log('wsl.exe ' + Param + ' (administrador) -> ' + IntToStr(Ord(Result)) + ', ' + IntToStr(R));
+end;
+
+// WSL al día: el de la Microsoft Store entiende --version; el antiguo que trae Windows, no.
+function WslListo(): Boolean;
+begin
+  Result := Wsl('--version') = 0;
 end;
 
 function InitializeSetup(): Boolean;
 var
-  R: Integer;
+  Manual: String;
 begin
   Result := True;
-  // Sin WSL: se activa (pide administrador) y hay que reiniciar y volver a abrir el instalador.
-  if Wsl('--status') <> 0 then
+  Manual := 'Si no funciona, abre PowerShell como administrador, escribe' + #13#10 +
+            '    wsl --install --no-distribution' + #13#10 +
+            'reinicia el equipo y vuelve a abrir este instalador. Si WSL dice que falta la virtualización, actívala en la BIOS o UEFI del equipo.';
+  // --status primero: sin WSL responde al instante, y --version tarda un minuto en contestar
+  if (Wsl('--status') <> 0) or not WslListo() then
   begin
+    if Wsl('--status') = 0 then
+    begin
+      // WSL antiguo de Windows: se actualiza y, si queda listo, se sigue sin reiniciar.
+      if MsgBox('SiDiLab URJC necesita una versión más reciente del Subsistema de Windows para Linux (WSL).' + #13#10#13#10 +
+                'Pulsa Sí para actualizarlo. Windows pedirá permiso de administrador.',
+                mbConfirmation, MB_YESNO) = IDNO then
+      begin
+        Result := False;
+        exit;
+      end;
+      WslAdmin('--update');
+      if WslListo() then
+        exit;
+      MsgBox('No se ha podido actualizar WSL.' + #13#10#13#10 + Manual, mbError, MB_OK);
+      Result := False;
+      exit;
+    end;
+    // Sin WSL: se activa y hay que reiniciar y volver a abrir el instalador.
     if MsgBox('SiDiLab URJC necesita el Subsistema de Windows para Linux (WSL), que no está activado en este equipo.' + #13#10#13#10 +
               'Pulsa Sí para activarlo. Windows pedirá permiso de administrador. Después reinicia el equipo y vuelve a abrir este instalador.',
               mbConfirmation, MB_YESNO) = IDYES then
     begin
-      if not ShellExec('runas', ExpandConstant('{sys}\wsl.exe'), '--install --no-distribution', '', SW_SHOW, ewWaitUntilTerminated, R) or (R <> 0) then
-        MsgBox('No se ha podido activar WSL. Comprueba que la virtualización está activada en la BIOS y prueba otra vez.', mbError, MB_OK)
+      if WslAdmin('--install --no-distribution') and ((Wsl('--status') = 0) or WslListo()) then
+        MsgBox('WSL activado. Reinicia el equipo y vuelve a abrir el instalador de SiDiLab URJC.', mbInformation, MB_OK)
       else
-        MsgBox('WSL activado. Reinicia el equipo y vuelve a abrir el instalador de SiDiLab URJC.', mbInformation, MB_OK);
+        MsgBox('No se ha podido comprobar que WSL se haya activado. Reinicia el equipo y vuelve a abrir este instalador.' + #13#10#13#10 + Manual, mbError, MB_OK);
     end;
     Result := False;
     exit;
@@ -97,6 +136,7 @@ begin
     R := Wsl('--import ' + DISTRO + ' "' + ExpandConstant('{app}\distro') + '" "' + ExpandConstant('{tmp}\sidilab.tar') + '" --version 2');
     if R <> 0 then
       MsgBox('No se ha podido preparar el laboratorio en WSL (código ' + IntToStr(R) + ').' + #13#10 +
-             'Comprueba que WSL 2 funciona (en PowerShell: wsl --status) y vuelve a ejecutar el instalador.', mbError, MB_OK);
+             'Abre PowerShell como administrador, escribe «wsl --update», reinicia el equipo y vuelve a ejecutar el instalador.' + #13#10 +
+             'Si WSL dice que falta la virtualización, actívala en la BIOS o UEFI del equipo.', mbError, MB_OK);
   end;
 end;

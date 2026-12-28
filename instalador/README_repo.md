@@ -8,7 +8,11 @@ Incluye tres itinerarios de guías: solo hardware, solo software y diseño mixto
 
 1. Descarga `SiDiLab-URJC-instalador.exe` de la [última versión](https://github.com/rubennc91/sidilab/releases/latest).
 2. Ábrelo. Windows puede avisar con «Windows protegió su PC», porque el instalador no está firmado: pulsa **Más información** y después **Ejecutar de todas formas**.
-3. Sigue los pasos. Si el equipo no tiene activado el Subsistema de Windows para Linux (WSL), el instalador lo activa: pedirá permiso de administrador y tendrás que reiniciar y volver a abrir el instalador.
+3. Sigue los pasos. El instalador necesita el Subsistema de Windows para Linux (WSL) al día y se encarga de él, pidiendo permiso de administrador:
+   - si el equipo no tiene WSL, lo activa; reinicia y vuelve a abrir el instalador;
+   - si tiene el WSL antiguo que traía Windows, lo actualiza y sigue.
+
+   Si aun así falla, abre PowerShell como administrador, escribe `wsl --install --no-distribution` (o `wsl --update` si ya lo tenías), reinicia y vuelve a abrir el instalador.
 4. Abre **SiDiLab URJC** desde el menú Inicio o el escritorio. Se abre una ventana negra y, en unos segundos, el navegador en `http://localhost:8000`. Deja la ventana abierta mientras lo uses; para salir, ciérrala.
 
 **Requisitos:** Windows 10 (22H2) u 11 de 64 bits con procesador Intel o AMD, la virtualización activada en la BIOS (casi todos los portátiles la traen activada), unos 3 GB libres en disco y 8 GB de RAM recomendados.

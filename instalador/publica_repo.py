@@ -35,6 +35,8 @@ def main(destino):
         s = AQUI / n
         shutil.copytree(s, dst / n, ignore=ignora) if s.is_dir() else shutil.copy2(s, dst / n)
     shutil.copy2(README, dst / "README.md")
+    (dst / ".github" / "workflows").mkdir(parents=True)  # construye y publica la imagen al subir una etiqueta v*
+    shutil.copy2(README.parent / "github" / "imagen.yml", dst / ".github" / "workflows" / "imagen.yml")
     lic = README.parent / "licencias"  # AGPL-3.0 para el código y CC BY-SA 4.0 para los enunciados
     shutil.copy2(lic / "LICENSE", dst / "LICENSE")
     shutil.copy2(lic / "LICENSE-enunciados.txt", dst / "app" / "enunciados" / "LICENSE")
