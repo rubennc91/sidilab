@@ -1,8 +1,15 @@
 # SiDiLab URJC
 
-Laboratorio virtual de diseño digital con FPGA. Con la **Zybo Z7-10** (Zynq-7000) diseñas en VHDL la parte de la FPGA (PL) y programas en C el procesador ARM (PS); con la **Nexys 4** y la **Nexys 4 DDR** (Artix-7), diseños solo de FPGA con LEDs, interruptores, display de 7 segmentos, UART, monitor VGA y teclado PS/2. Todo se prueba en un banco de laboratorio simulado, con Pmods, osciloscopio, generador de señales, multímetro, analizador lógico y terminal serie.
+Laboratorio virtual de diseño digital con FPGA. Con la **Zybo Z7-10** (Zynq-7000) diseñas en VHDL la parte de la FPGA (PL) y programas en C el procesador ARM (PS); con la **Nexys 4** y la **Nexys 4 DDR** (Artix-7), diseños en la FPGA con LEDs, interruptores, display de 7 segmentos, UART, monitor VGA, teclado PS/2, sensores y audio, y también C en un procesador RISC-V (NEORV32). Todo se prueba en un banco de laboratorio simulado, con Pmods, osciloscopio, generador de señales, multímetro, analizador lógico y terminal serie.
 
-Incluye tres itinerarios de guías: solo hardware, solo software y diseño mixto hardware/software.
+## Qué incluye
+
+- **Cuatro itinerarios de guías** con cuestionarios autocorregidos: solo hardware (H1 a H15), solo software (S1 a S12), diseño mixto hardware/software (M1 a M10) y Nexys 4 (N1 a N10). El menú marca el progreso de cada guía, y los bloques de código tienen un botón para copiarlos.
+- **Pmods simulados:** AD1 (ADC), DA2 (DAC), SSD (display), 8LD (LEDs), BTN (pulsadores), SWT (interruptores), KYPD (teclado), ENC (encoder), HB5 (motor), CLS y OLED (pantallas) y ACL2 (acelerómetro).
+- **Periféricos de la placa:** salida HDMI en la Zybo; monitor VGA, teclado PS/2, sensores y audio en las Nexys.
+- **Trazas:** el analizador lógico descarga las señales en VCD (para GTKWave y otros visores) o en CSV.
+- **Importar de Vivado:** convierte un proyecto de Vivado, con block design o RTL, en un proyecto de SiDiLab. La aplicación da el script `exportar_sidilab.tcl` que prepara los ficheros. De los IP de Xilinx, admite el procesador, los de interconexión y reset, el AXI GPIO y el AXI Timer.
+- **Llevarlo a la placa real:** «Descargar ficheros» deja el VHDL, el XDC y el C listos para Vivado y Vitis.
 
 ## Instalar en Windows
 

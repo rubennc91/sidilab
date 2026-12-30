@@ -7,10 +7,12 @@ struct Ad7476a { bool cs=1,sck=1; int k=16; uint16_t w=0; bool sd=0;
     if(cs&&!ncs){ double c=v/vdd*4096.0+1e-6; w=c<0?0:c>4095?4095:(uint16_t)c; k=0; }   // muestreo al bajar CS; 4 ceros + 12 bits
     else if(!ncs&&sck&&!nsck&&k<16) k++;
     if(ncs) k=16; sd=k<16&&((w>>(15-k))&1); cs=ncs; sck=nsck; } };
-struct Dac121s101 { bool sy=1,sck=1; int k=16; uint16_t sh=0; double v=0; long n=0;
+// DAC121S101: la palabra es 2 bits sin uso, PD1 PD0 (bits 13-12) y 12 de dato. PD distinto de 00 apaga la salida
+// (a GND por 1 kΩ o 100 kΩ, o en alta impedancia): aquí, 0 V. «apagadas» cuenta esas tramas y «palabra» guarda la última.
+struct Dac121s101 { bool sy=1,sck=1; int k=16; uint16_t sh=0; double v=0; long n=0,apagadas=0; int palabra=-1;
   void step(bool nsy,bool nsck,bool din,double va=3.3){
     if(sy&&!nsy){k=0;sh=0;}
-    else if(!nsy&&sck&&!nsck&&k<16){ sh=(uint16_t)(sh<<1|din); if(++k==16){ if(((sh>>12)&3)==0) v=(sh&0xfff)/4096.0*va; n++; } } // PD=00: funcionamiento normal
+    else if(!nsy&&sck&&!nsck&&k<16){ sh=(uint16_t)(sh<<1|din); if(++k==16){ if(((sh>>12)&3)==0) v=(sh&0xfff)/4096.0*va; else { v=0; apagadas++; palabra=sh; } n++; } }
     sy=nsy; sck=nsck; } };
 // Pmod CLS: pantalla de 2 x 16 caracteres con un microcontrolador que recibe bytes por SPI (modo 0: MOSI se lee al
 // subir SCK, primero el bit de más peso, con SS a 0) y órdenes de escape ESC [ <números> <letra>. Cada línea guarda

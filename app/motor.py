@@ -170,7 +170,7 @@ def revisa(p):
     bloques = set(orden)
     if bloques - BLOQUES - set(propios):
         raise ErrorProyecto("Hay bloques desconocidos en el diagrama")
-    propios = {k: dict(top=v.get("top") or None, base=_base_fija(k, v.get("base")), xgpio=_xgpio(k, v.get("xgpio"))) for k, v in propios.items() if k in bloques}
+    propios = {k: dict(top=v.get("top") or None, base=_base_fija(k, v.get("base")), xgpio=_xgpio(k, v.get("xgpio")), xtmrctr=bool(v.get("xtmrctr"))) for k, v in propios.items() if k in bloques}
     if "ps7" in bloques and CPU in bloques:
         raise ErrorProyecto("Usa un solo procesador: el ZYNQ7 o el NEORV32")
     con = [tuple(c) for c in p.get("conexiones", []) if isinstance(c, (list, tuple)) and len(c) == 2]
@@ -192,7 +192,7 @@ def revisa(p):
         for n, txt in fs.items():
             if not re.fullmatch({"ps7": r"[A-Za-z]\w{0,60}\.(c|h)", CPU: r"[A-Za-z]\w{0,60}\.(c|h)", "pines": re.escape(XDC)}.get(blo, r"[A-Za-z]\w{0,60}\.vhdl?"), n):
                 raise ErrorProyecto(f"Nombre de fichero no admitido: {n}")
-            if n.lower() in ("sistema.vhd", "xparameters.h", "xparameters_base.h", "xbus.h", "sidilab_neorv32.vhd", "sidilab_axi_gpio.vhd", "xgpio_g.c", "xgpio_sinit.c"):
+            if n.lower() in ("sistema.vhd", "xparameters.h", "xparameters_base.h", "xbus.h", "sidilab_neorv32.vhd", "sidilab_axi_gpio.vhd", "sidilab_axi_timer.vhd", "xgpio_g.c", "xgpio_sinit.c", "xtmrctr_g.c", "xtmrctr_sinit.c"):
                 raise ErrorProyecto(f"{n} lo genera SiDiLab; usa otro nombre")
             if any(n.lower() == m.lower() for g in fuentes.values() for m in g):
                 raise ErrorProyecto(f"Hay dos ficheros llamados {n}")
@@ -305,7 +305,9 @@ def diseno(p, res):
     m = res["mensajes"]
     err = lambda t: m.append(dict(nivel="error", origen="Diagrama", texto=t))
     for b in p["orden"]:
-        fs = p["fuentes"].get(b, {})
+        fs, top = p["fuentes"].get(b, {}), p["propios"][b]["top"]
+        if not fs and top:       # otra instancia de la misma IP: los ficheros están en la primera
+            fs = next((x for q in p["orden"] for x in [p["fuentes"].get(q, {})] if any(re.search(rf"\bentity\s+{top}\s+is\b", t, re.I) for t in x.values())), {})
         if not fs:
             err(f"{b}: no tiene ficheros VHDL. Ábrelo y sube o crea su código."); continue
         try:
@@ -390,7 +392,7 @@ def diseno(p, res):
             err(f"{b}: {i['axi']['nombre']} está sin conectar. Únelo a M_AXI del procesador.")
         for x in i["puertos"]:
             k = (b, x["nombre"].lower())
-            if x["dir"] == "in" and k not in D["fuente"] and k not in D["ext"]:
+            if x["dir"] == "in" and k not in D["fuente"] and k not in D["ext"] and not p["propios"].get(b, {}).get("xtmrctr"):   # las entradas del AXI Timer son opcionales
                 D["sin"][k] = x["nombre"]
     if any(x["nivel"] == "error" for x in m):
         raise Fallo
@@ -567,13 +569,18 @@ def genera_xparameters(p, ips):
             continue
         s += [f"#define XPAR_{i.upper()}_0_S_AXI_BASEADDR 0x{IPS[i]['base']:08X}", f"#define XPAR_{i.upper()}_0_S_AXI_HIGHADDR 0x{IPS[i]['base']+0xFFFF:08X}"]
     D = p.get("D") or {}
-    gp = gpios(p, ips)
+    gp, tm = gpios(p, ips), timers(p)
     for n, (b, base) in enumerate(D.get("base", {}).items()):
         B, I = b.upper(), D["ifz"][b]["axi"]["nombre"]
         if b in gp:      # nombres del xparameters.h de Vivado para un AXI GPIO
             g = gp[b]
             s += ["", f"/* Definitions for peripheral {B} (AXI GPIO importado de Vivado) */", f"#define XPAR_{B}_DEVICE_ID {g['id']}", f"#define XPAR_{B}_BASEADDR 0x{base:08X}",
                   f"#define XPAR_{B}_HIGHADDR 0x{base + 0xFFFF:08X}", f"#define XPAR_{B}_INTERRUPT_PRESENT {int(g['irq'])}", f"#define XPAR_{B}_IS_DUAL {int(g['doble'])}"]
+            continue
+        if b in tm:      # y para un AXI Timer
+            t = tm[b]
+            s += ["", f"/* Definitions for peripheral {B} (AXI Timer) */", f"#define XPAR_{B}_DEVICE_ID {t['id']}", f"#define XPAR_{B}_BASEADDR 0x{base:08X}",
+                  f"#define XPAR_{B}_HIGHADDR 0x{base + 0xFFFF:08X}", f"#define XPAR_{B}_CLOCK_FREQ_HZ {round(p['fclk'])}"]
             continue
         s += ["", f"/* Definitions for peripheral {B} */", f"#define XPAR_{B}_DEVICE_ID {n}",
               f"#define XPAR_{B}_{I}_BASEADDR 0x{base:08X}", f"#define XPAR_{B}_{I}_HIGHADDR 0x{base + 0xFFFF:08X}"]
@@ -582,6 +589,11 @@ def genera_xparameters(p, ips):
         for g in sorted(gp.values(), key=lambda g: g["id"]):
             s += [f"#define XPAR_GPIO_{g['id']}_DEVICE_ID {g['id']}", f"#define XPAR_GPIO_{g['id']}_BASEADDR 0x{g['base']:08X}", f"#define XPAR_GPIO_{g['id']}_HIGHADDR 0x{g['base'] + 0xFFFF:08X}",
                   f"#define XPAR_GPIO_{g['id']}_INTERRUPT_PRESENT {int(g['irq'])}", f"#define XPAR_GPIO_{g['id']}_IS_DUAL {int(g['doble'])}"]
+    if tm:       # lo mismo para el controlador xtmrctr
+        s += ["", "/* Controlador xtmrctr */", f"#define XPAR_XTMRCTR_NUM_INSTANCES {len(tm)}"]
+        for t in tm.values():
+            s += [f"#define XPAR_TMRCTR_{t['id']}_DEVICE_ID {t['id']}", f"#define XPAR_TMRCTR_{t['id']}_BASEADDR 0x{t['base']:08X}", f"#define XPAR_TMRCTR_{t['id']}_HIGHADDR 0x{t['base'] + 0xFFFF:08X}",
+                  f"#define XPAR_TMRCTR_{t['id']}_CLOCK_FREQ_HZ {round(p['fclk'])}"]
     s.append("")
     for i, n in irqs(p, ips).items():
         if i == "axi_gpio":
@@ -600,6 +612,25 @@ def gpios(p, ips):
         if x:
             r[b] = dict(id=len(r), base=base, **x)
     return r
+
+
+def _tramas(n):
+    return "1 trama" if n == 1 else f"{n} tramas"
+
+
+def timers(p):
+    """{bloque: datos} de los AXI Timer del proyecto para el controlador xtmrctr."""
+    b_ = [(b, base) for b, base in ((p.get("D") or {}).get("base") or {}).items() if p["propios"][b].get("xtmrctr")]
+    return {b: dict(id=k, base=base) for k, (b, base) in enumerate(b_)}
+
+
+def xtmrctr_g(p):
+    """xtmrctr_g.c del proyecto (como el de Vitis), o None si no hay ningún AXI Timer."""
+    tm = timers(p)
+    if not tm:
+        return None
+    filas = ",\n".join(f"\t{{ XPAR_TMRCTR_{t['id']}_DEVICE_ID, XPAR_TMRCTR_{t['id']}_BASEADDR, XPAR_TMRCTR_{t['id']}_CLOCK_FREQ_HZ }}" for t in tm.values())
+    return f'/* Generado por SiDiLab. */\n#include "xparameters.h"\n#include "xtmrctr.h"\n\nXTmrCtr_Config XTmrCtr_ConfigTable[XPAR_XTMRCTR_NUM_INSTANCES] = {{\n{filas}\n}};\n'
 
 
 def xgpio_g(p, ips):
@@ -654,19 +685,21 @@ def _corre(cmd, cwd, t, env=None):
 def _cc():
     s = ESW / "lib/bsp/standalone/src"; d = ESW / "XilinxProcessorIPLib/drivers"
     return ["arm-none-eabi-gcc", "-mcpu=cortex-a9", "-mfpu=vfpv3", "-mfloat-abi=hard", "-O2", f"-I{AQUI/'bsp'}",
-            *(f"-isystem{x}" for x in (s/"common", s/"arm/common", s/"arm/common/gcc", s/"arm/cortexa9", s/"arm/cortexa9/gcc", d/"scugic/src", d/"uartps/src", d/"gpio/src", d/"scutimer/src"))]
+            *(f"-isystem{x}" for x in (s/"common", s/"arm/common", s/"arm/common/gcc", s/"arm/cortexa9", s/"arm/cortexa9/gcc", d/"scugic/src", d/"uartps/src", d/"gpio/src", d/"scutimer/src", AQUI/"bsp/tmrctr"))]
 
 
 def bsp():
     """Compila una sola vez las librerias de Xilinx 2019.2 (y otra vez si cambian las fuentes propias del BSP)."""
     s = ESW / "lib/bsp/standalone/src"; d = ESW / "XilinxProcessorIPLib/drivers"
     fs = [*s.glob("common/*.c"), *s.glob("arm/common/*.c"), *s.glob("arm/common/gcc/*.c"), *s.glob("arm/cortexa9/*.c"), *s.glob("arm/cortexa9/gcc/*.S"),
-          *d.glob("scugic/src/*.c"), d / "uartps/src/xuartps_hw.c", *(f for f in d.glob("gpio/src/*.c") if f.name not in ("xgpio_g.c", "xgpio_sinit.c")), *d.glob("scutimer/src/*.c"), AQUI / "bsp/io.c", AQUI / "bsp/compat_gic.c", AQUI / "bsp/platform.c"]
+          *d.glob("scugic/src/*.c"), d / "uartps/src/xuartps_hw.c", *(f for f in d.glob("gpio/src/*.c") if f.name not in ("xgpio_g.c", "xgpio_sinit.c")), *d.glob("scutimer/src/*.c"), AQUI / "bsp/io.c", AQUI / "bsp/compat_gic.c", AQUI / "bsp/platform.c",
+          *(f for f in sorted((AQUI / "bsp/tmrctr").glob("*.c")) if f.name != "xtmrctr_sinit.c")]
     if len(fs) < 20:
         raise RuntimeError(f"No encuentro las librerías de Xilinx en {ESW} (variable EMBEDDEDSW)")
     h = hashlib.sha256(" ".join(map(str, fs)).encode())
-    for x in sorted((AQUI / "bsp").iterdir()):
-        h.update(x.read_bytes())
+    for x in sorted((AQUI / "bsp").rglob("*")):
+        if x.is_file():
+            h.update(x.read_bytes())
     lib = CACHE / "bsp" / h.hexdigest()[:16] / "libbsp.a"
     if lib.exists():
         return lib
@@ -977,9 +1010,81 @@ def _mensajes(sal, origen, dir_):
             elif "latch infered" in t:
                 t += ". Hay una señal que no recibe valor en todas las ramas de un proceso combinacional: dale un valor por defecto al principio del proceso."
             r.append(dict(nivel=niv, texto=t, origen=origen, fichero=g[1], linea=int(g[2]), col=int(g[3])))
-        elif re.match(r"^(?:\S*ghdl\S*:|.*undefined reference to|.*error:)", l):
+        elif re.match(r"^(?:\S*ghdl\S*:|.*undefined reference to|.*multiple definition of|.*error:)", l):
             r.append(dict(nivel="error", texto=re.sub(r"^\S*(ghdl\S*|ld):\s*", "", l.replace(str(dir_) + "/", "")), origen=origen))
     return r[:60]
+
+
+def _linea_de(texto, patron):
+    """Números de línea (desde 1) de texto que cumplen el patrón."""
+    return [k for k, l in enumerate(texto.split("\n"), 1) if re.search(patron, l)]
+
+
+def afina_vhdl(ms, vhd):
+    """Lleva al fichero del alumno los errores de GHDL que caen en sistema.vhd (lo genera SiDiLab y el alumno no lo ve) y,
+    en «multiple assignments», dice en qué líneas se da valor a la señal."""
+    gen = vhd.get("sistema.vhd", "").split("\n")
+    def entidad(e):
+        for f, t in vhd.items():
+            if f != "sistema.vhd" and (ls := _linea_de(t, rf"(?i)^\s*entity\s+{re.escape(e)}\s+is\b")):
+                return f, ls[0]
+        return None, None
+    for m in ms:
+        if m.get("fichero") == "sistema.vhd" and gen and m.get("linea"):
+            e = next((g[1] for l in reversed(gen[:m["linea"]]) if (g := re.search(r"entity work\.(\w+)", l))), None)
+            if not e:
+                continue
+            f, n = entidad(e)
+            pu = re.search(r'no declaration for "(\w+)"', m["texto"])
+            m["texto"] = (f"El diagrama conecta el puerto {pu[1]} de {e}, pero la entidad {e} ya no lo tiene: ¿lo has renombrado o borrado? "
+                          "Vuelve a ponerlo con ese nombre o actualiza el bloque en el diagrama." if pu else
+                          f"Error al conectar {e} en el diagrama ({m['texto']}). Revisa los puertos de la entidad {e}: deben coincidir con los del bloque.")
+            m.update(fichero=f, linea=n or 1, col=1) if f else [m.pop(k, None) for k in ("fichero", "linea", "col")]
+        elif (g := re.match(r'multiple assignments for "(\w+)"', m["texto"])) and m.get("fichero") in vhd:
+            ls = _linea_de(vhd[m["fichero"]], rf"(?i)\b{re.escape(g[1])}\b\s*(\([^;]*?\))?\s*<=")
+            if len(ls) > 1:
+                m["texto"] = (f"{g[1]} recibe valor desde más de un sitio (líneas {', '.join(map(str, ls[:-1]))} y {ls[-1]}). Cada señal (o cada bit) "
+                              "solo puede asignarse en un proceso o en una asignación concurrente; junta esas asignaciones en un mismo proceso.")
+                m["linea"], m["col"] = ls[-1], 1
+    return ms
+
+
+def afina_c(ms, sal, propios):
+    """Errores de enlace y de cabeceras del sistema llevados a los ficheros del alumno (propios: {nombre: texto})."""
+    r, vistos, sistema = [], set(), False
+    for m in ms:
+        t = m["texto"]
+        if re.search(r"collect2: error|ld returned \d+ exit status|: in function [`'][\w.]+':$", t):
+            continue
+        if g := re.search(r"undefined reference to [`'](\w+)'", t):
+            if g[1] in vistos:
+                continue
+            vistos.add(g[1])
+            if g[1] == "main":
+                r.append(dict(nivel="error", origen="C", texto="No hay función main: el programa empieza en int main(void) y no está en ninguno de tus .c (¿está mal escrita?).")); continue
+            donde = next(((f, ls[0]) for f, x in propios.items() if (ls := _linea_de(x, rf"\b{g[1]}\s*\("))), None)
+            r.append(dict(nivel="error", origen="C", texto=f"Se usa {g[1]}(), pero no está definida en ningún .c ni en las bibliotecas. Comprueba el nombre "
+                          "(mayúsculas incluidas) o añade el .c que la define.", **(dict(fichero=donde[0], linea=donde[1], col=1) if donde else {}))); continue
+        if g := re.search(r"multiple definition of [`'](\w+)'", t):
+            if g[1] in vistos:
+                continue
+            vistos.add(g[1]); ls = [(f, n) for f, x in propios.items() for n in _linea_de(x, rf"^\w[\w\s\*]*\b{g[1]}\b\s*(\(|=|;|\[)") if not x.split("\n")[n - 1].lstrip().startswith("extern")]
+            r.append(dict(nivel="error", origen="C", texto=f"{g[1]} está definida en más de un sitio" + (f" ({', '.join(f'{f}, línea {n}' for f, n in ls)})" if ls else "") +
+                          ". Defínela en un solo .c; en las cabeceras (.h) pon solo la declaración (con extern si es una variable).", **(dict(fichero=ls[-1][0], linea=ls[-1][1], col=1) if ls else {}))); continue
+        f = m.get("fichero")
+        if f and f not in propios and m["nivel"] == "error" and re.match(r"^_|^std|\w+\.h$", f) and not f.startswith(("xparameters", "generado")):
+            # Error dentro de una cabecera del sistema: casi siempre lo provoca lo que hay justo antes del #include que la trae
+            if sistema:
+                continue
+            sistema = True
+            pre = sal[:sal.find(f"{f}:{m['linea']}:")] if f"{f}:{m['linea']}:" in sal else sal
+            de = [(a, int(b)) for a, b in re.findall(r"(?:In file included from|from)\s+(?:\S*/)?([\w.]+):(\d+)", pre) if a in propios]
+            if de:
+                a, b = de[-1]
+                m.update(fichero=a, linea=b, col=1, texto=f"Error dentro de {f}, una cabecera del sistema que se incluye aquí ({t}). Casi siempre lo provoca lo que va "
+                         "justo antes de este #include: por ejemplo, un ; que falta al final de una cabecera tuya o de la última declaración.")
+        r.append(m)
+    return r
 
 
 GHDL = ["--std=08", "-fsynopsys", "-Wno-hide"]   # -fsynopsys: std_logic_unsigned/arith, habituales en clase; -Wno-hide: la plantilla AXI de Vivado lo dispara
@@ -989,7 +1094,8 @@ def drivers(p):
     """Drivers como los de Vivado para cada IP AXI propio: {fichero: texto}."""
     r = {}
     for b, I in ((p.get("D") or {}).get("ifz") or {}).items():
-        if I["axi"] and not (p.get("propios", {}).get(b) or {}).get("xgpio"):      # un AXI GPIO importado usa el controlador xgpio de Xilinx
+        x = p.get("propios", {}).get(b) or {}
+        if I["axi"] and not x.get("xgpio") and not x.get("xtmrctr"):      # el AXI GPIO y el AXI Timer usan los controladores de Xilinx
             r.update(CO.driver(I["ip"], I["axi"]["nombre"], I["registros"]))
     return r
 
@@ -1033,8 +1139,9 @@ def compila_pl(p, ips, res):
     vhd = {n: t for i in [*ips, *(p.get("D") or {}).get("ifz", {})] if i != CPU for n, t in p["fuentes"].get(i, {}).items() if not IPS.get(i, {}).get("cerrado")}
     if p.get("cpu"):
         vhd["sidilab_neorv32.vhd"] = (AQUI / "modulos" / "cerrados" / "sidilab_neorv32.vhd").read_text(encoding="utf-8")
-    if any(re.search(r"\bsidilab_axi_gpio\b", t, re.I) for t in vhd.values()):     # AXI GPIO de un proyecto importado de Vivado
-        vhd["sidilab_axi_gpio.vhd"] = (AQUI / "modulos" / "cerrados" / "sidilab_axi_gpio.vhd").read_text(encoding="utf-8")
+    for f in ("sidilab_axi_gpio", "sidilab_axi_timer"):     # AXI GPIO importado de Vivado y AXI Timer: el bloque solo lleva su envoltorio
+        if any(re.search(rf"\b{f}\b", t, re.I) for t in vhd.values()):
+            vhd[f + ".vhd"] = (AQUI / "modulos" / "cerrados" / (f + ".vhd")).read_text(encoding="utf-8")
     for i in ips:
         if IPS[i].get("cerrado"):    # IP cerrado: siempre la versión del servidor, nunca lo que mande el navegador
             vhd.update({f: (AQUI / "modulos" / "cerrados" / f).read_text(encoding="utf-8") for f in IPS[i]["ficheros"]})
@@ -1064,7 +1171,7 @@ def compila_pl(p, ips, res):
         shutil.rmtree(viejo, ignore_errors=True)
     shutil.rmtree(d, ignore_errors=True); d.mkdir()
     for n, t in vhd.items():
-        (d / n).write_text(t, encoding="utf-8")
+        (d / n).write_text(CO.abs_entero(t), encoding="utf-8")
     ns = list(vhd)
     sal, rc = "", 0
     if p.get("cpu"):     # la biblioteca neorv32, en la misma carpeta de trabajo
@@ -1076,11 +1183,11 @@ def compila_pl(p, ips, res):
     # La ILA queda sin entidad a propósito (caja negra): sus avisos de «not bound» no le dicen nada al alumno
     sin_ila = lambda ms: [m for m in ms if not ((ila or p.get("cpu")) and re.search(r'(ila|rgb2dvi|neorv32_imem)\w*"? is not bound|^\(in default configuration', m["texto"], re.I))
                           and not (p.get("cpu") and m["nivel"] in ("aviso", "info") and str(m.get("fichero", "")).lower().startswith(("neorv32_", "sidilab_neorv32")))]
-    msg = sin_ila(_mensajes(sal, "VHDL", d))
+    msg = afina_vhdl(sin_ila(_mensajes(sal, "VHDL", d)), vhd)
     if rc == 0:
         with open(d / "sistema.v", "wb") as f:
             q = subprocess.run(["ghdl", "synth", *GHDL, "--out=verilog", "sistema"], cwd=d, stdout=f, stderr=subprocess.PIPE, timeout=120)
-        err = q.stderr.decode("utf-8", "replace"); rc = q.returncode; msg += sin_ila(_mensajes(err, "VHDL", d))
+        err = q.stderr.decode("utf-8", "replace"); rc = q.returncode; msg += afina_vhdl(sin_ila(_mensajes(err, "VHDL", d)), vhd)
         bid = [s[:-2] for _, s, _, _, dr in digitales(ips, p) if dr == "inout"]
         if rc == 0 and bid:
             (d / "sistema.v").write_text(abre_inout((d / "sistema.v").read_text(encoding="utf-8"), bid), encoding="utf-8")
@@ -1195,6 +1302,15 @@ def lee_ila(so):
     return json.loads(f.read_text()) if f.exists() else []
 
 
+def alias_include(sw, fs):
+    """En Windows (Vitis) #include "Mi_IP.h" encuentra mi_ip.h; en Linux no. Se crea el nombre que pide el programa."""
+    hay = {x.name.lower(): x.name for x in sw.iterdir() if x.suffix.lower() == ".h"}
+    for t in fs.values():
+        for n in re.findall(r'^\s*#\s*include\s*"([\w.]+)"', t, re.M):
+            if n.lower() in hay and not (sw / n).exists():
+                (sw / n).write_text(f'#include "{hay[n.lower()]}"\n', encoding="utf-8")
+
+
 def compila_ps(p, ips, d, res, depura=False):
     if p.get("rtl"):
         return None          # sin procesador no hay programa
@@ -1216,13 +1332,20 @@ def compila_ps(p, ips, d, res, depura=False):
         gen["xgpio_sinit.c"] = (ESW / "XilinxProcessorIPLib/drivers/gpio/src/xgpio_sinit.c").read_text(encoding="utf-8")
         for n in ("xgpio_g.c", "xgpio_sinit.c"):
             (sw / n).write_text(gen[n], encoding="utf-8")
+    tabla = xtmrctr_g(p)
+    if tabla:
+        gen["xtmrctr_g.c"] = tabla
+        gen["xtmrctr_sinit.c"] = (AQUI / "bsp/tmrctr/xtmrctr_sinit.c").read_text(encoding="utf-8")
+        for n in ("xtmrctr_g.c", "xtmrctr_sinit.c"):
+            (sw / n).write_text(gen[n], encoding="utf-8")
     cc = _cc(); cc.insert(1, f"-I{sw}")
     if depura:      # como la configuración Debug de Vitis: sin optimizar y con información de depuración
         cc = [x for x in cc if x != "-O2"] + ["-O0", "-g3"]
+    alias_include(sw, {**fs, **gen})
     objs, mal = [], False
     for n in [n for n in fs if n.endswith(".c")] + [n for n in gen if n.endswith(".c") and not any(n.lower() == x.lower() for x in fs)]:
         sal, rc = _corre([*cc, "-Wall", "-Wno-unused-parameter", "-c", n, "-o", n + ".o"], sw, 60)
-        ms = _mensajes(sal, "C", sw)
+        ms = afina_c(_mensajes(sal, "C", sw), sal, fs)
         for m in ms:
             if re.search(r"XPAR_\w+", m["texto"]) and "undeclared" in m["texto"]:
                 m["texto"] += " — ese nombre sale del diagrama: comprueba que el módulo está y que está conectado"
@@ -1233,7 +1356,7 @@ def compila_ps(p, ips, d, res, depura=False):
     sal, rc = _corre([*cc, "-nostartfiles", f"-Wl,-T,{AQUI/'bsp/lscript.ld'}", "-Wl,--gc-sections", "-Wl,--wrap=XScuGic_SetPriorityTriggerType", crt("crti.o"), crt("crtbegin.o"),
                       *objs, "-Wl,--start-group", lib, "-lc", "-lgcc", "-lm", "-Wl,--end-group", crt("crtend.o"), crt("crtn.o"), "-o", d/"app.elf"], sw, 60)
     if rc:
-        res["mensajes"] += _mensajes(sal, "C", sw) or [dict(nivel="error", origen="C", texto=sal.strip()[-500:])]
+        res["mensajes"] += afina_c(_mensajes(sal, "C", sw), sal, fs) or [dict(nivel="error", origen="C", texto=sal.strip()[-500:])]
         raise Fallo
     return d / "app.elf"
 
@@ -1285,11 +1408,12 @@ def compila_rv(p, d, res):
     for n, t in fs.items():
         (sw / n).write_text(t, encoding="utf-8")
     (sw / "xbus.h").write_text(genera_xbus(p))
+    alias_include(sw, fs)
     cc = [*_rv_cc(), f"-I{sw}"]
     objs, mal = [], False
     for n in [n for n in fs if n.endswith(".c")]:
         sal, rc = _corre([*cc, "-Wall", "-Wno-unused-parameter", "-c", n, "-o", n + ".o"], sw, 60)
-        ms = _mensajes(sal, "C", sw)
+        ms = afina_c(_mensajes(sal, "C", sw), sal, fs)
         for m in ms:
             if re.search(r"XBUS_\w+", m["texto"]) and "undeclared" in m["texto"]:
                 m["texto"] += " — ese nombre sale del diagrama (xbus.h): comprueba que el periférico está unido a XBUS"
@@ -1302,7 +1426,7 @@ def compila_rv(p, d, res):
         if "overflowed" in sal:
             res["mensajes"].append(dict(nivel="error", origen="C", texto="El programa no cabe en la memoria del NEORV32 (32 KB de IMEM y 16 KB de DMEM). Quita printf de números con decimales o tablas grandes."))
         else:
-            res["mensajes"] += _mensajes(sal, "C", sw) or [dict(nivel="error", origen="C", texto=sal.strip()[-500:])]
+            res["mensajes"] += afina_c(_mensajes(sal, "C", sw), sal, fs) or [dict(nivel="error", origen="C", texto=sal.strip()[-500:])]
         raise Fallo
     _corre(["riscv64-unknown-elf-objcopy", "-O", "binary", d / "rv.elf", d / "rv.bin"], d, 30)
     b = (d / "rv.bin").read_bytes(); b += bytes(-len(b) % 4)
@@ -1370,6 +1494,19 @@ def zynq_repl():
         if n != 1:
             raise RuntimeError(f"zynq-7000.repl: no encuentro la frecuencia de {nom}")
     return x
+
+
+def aviso_sleep(p, sm):
+    """Un sleep() más largo que la simulación deja el programa parado sin que se vea por qué."""
+    num = lambda x: f"{x:g}".replace(".", ",")
+    for n, t in p["fuentes"].get("ps7", {}).items():
+        limpio = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m[0]), t, flags=re.S)
+        for m in re.finditer(r"\b(u?)sleep\s*\(\s*(\d+)[uUlL]*\s*\)", limpio):
+            ms = int(m[2]) / 1000 if m[1] else int(m[2]) * 1000
+            if ms >= p["ms"]:
+                sm("aviso", f"{m[0]} espera {num(ms)} ms y la simulación dura {num(p['ms'])} ms: si el programa pasa por ahí, no llega a lo que va después. "
+                   "Acorta la espera mientras pruebas o usa En directo.", fichero=n, linea=limpio.count("\n", 0, m.start()) + 1, col=1)
+                return
 
 
 def avisos_log(log, sm):
@@ -1493,6 +1630,25 @@ def protocolo(txt, ips, dev, res, sm, antes=None):
             if ns > a.get("nosim", 0):
                 sm("aviso", "Pmod OLED: ha recibido comandos que SiDiLab no simula; la imagen puede no coincidir con la real.")
             continue
+        if x[0] == "PROTOX" and len(x) == 9:
+            # AD1 y DA2: tramas seguidas (AD1, < 1 µs), largas (> 16 flancos), CS a 0 sin subir, primera y última trama
+            # (ciclos) y, en el DA2, tramas con PD distinto de 00 y la última de ellas.
+            n, (se, la, ab, pri, ult, ap, pal) = x[1], map(int, x[2:9])
+            if n not in ("AD1", "DA2") or not {"CS", "SYNC", "SCK"} & set(dev.get(n.lower()) or {}):
+                continue
+            q = res["protocolo"].setdefault(n, {}); tr = q.get("tramas", 0)
+            q.update(seguidas=se, largas=la, abierta=ab, apagadas=ap, ciclos_por_trama=round((ult - pri) / (tr - 1)) if tr > 1 and ult > pri else 0)
+            a = (antes or {}).get(n, {}); cs = "CS" if n == "AD1" else "SYNC"
+            if se > a.get("seguidas", 0):
+                sm("aviso", f"Pmod AD1: {se - a.get('seguidas', 0)} conversiones empiezan menos de 1 µs después de la anterior. El AD7476A hace como mucho un millón de muestras por segundo: deja al menos 1 µs entre dos bajadas de CS.")
+            if la > a.get("largas", 0):
+                sm("aviso", f"Pmod AD1: {_tramas(la - a.get('largas', 0))} con más de 16 flancos de bajada de SCLK. Desde el flanco 16 el AD7476A deja D0 y D1 en alta impedancia: lee los 16 bits y sube CS." if n == "AD1" else
+                   f"Pmod DA2: {_tramas(la - a.get('largas', 0))} con más de 16 flancos de bajada de SCLK. El DAC121S101 se queda con los 16 primeros bits e ignora el resto: si el dato va desplazado, la tensión no será la que esperas.")
+            if ab and not a.get("abierta"):
+                sm("aviso", f"Pmod {n}: {cs} sigue a 0 después de 16 flancos y SCLK no para. Sube {cs} al terminar cada trama: " + ("cada conversión empieza al bajar CS." if n == "AD1" else "el DAC solo coge un dato nuevo cada vez que SYNC baja."))
+            if ap > a.get("apagadas", 0):
+                sm("aviso", f"Pmod DA2: {_tramas(ap - a.get('apagadas', 0))} con los bits de apagado PD1 PD0 (bits 13 y 12) distintos de 00, y el DAC apaga su salida (0 V). La última palabra fue {pal >> 14:02b} {pal >> 12 & 3:02b} {pal & 0xfff:012b}: deben ir dos bits a 0, PD1 PD0 = 00 y los 12 bits del dato.")
+            continue
         if x[0] == "PROTO" and len(x) == 6:
             n, tr, co, ra, f = x[1], *map(int, x[2:5]), float(x[5])
             res["protocolo"][n] = dict(tramas=tr, incompletas=co, fsclk=f)
@@ -1505,9 +1661,10 @@ def protocolo(txt, ips, dev, res, sm, antes=None):
             if tr == 0:
                 sm("aviso", f"Pmod {n}: no ha recibido ninguna trama. Si el programa lo usa, revisa " + (f"{n.lower()}_ctrl.vhd." if blo in ips else "el controlador que lo maneja."))
             if co > a["incompletas"]:
-                sm("aviso", f"Pmod {n}: {co - a['incompletas']} " + ("bytes cortados: SS subió antes de los 8 flancos de subida de SCK." if cls else "tramas con menos de 16 flancos de bajada."))
+                sm("aviso", f"Pmod {n}: " + ((f"{co - a['incompletas']} bytes cortados" if co - a['incompletas'] != 1 else "1 byte cortado") + ": SS subió antes de los 8 flancos de subida de SCK." if cls else f"{_tramas(co - a['incompletas'])} con menos de 16 flancos de bajada."))
             if ra > a["rapidas"]:
-                sm("aviso", f"Pmod OLED: SCLK llega a {f/1e6:.1f} MHz; el máximo es 10 MHz." if n == "OLED" else f"Pmod {n}: SCK llega a {f/1e3:.0f} kHz; el máximo es 625 kHz." if cls else f"Pmod {n}: SCLK llega a {f/1e6:.1f} MHz; el máximo es {20 if n == 'AD1' else 30} MHz.")
+                mhz = f"{f / 1e6:.1f}".replace(".", ",")
+                sm("aviso", f"Pmod OLED: SCLK llega a {mhz} MHz; el máximo es 10 MHz." if n == "OLED" else f"Pmod {n}: SCK llega a {f/1e3:.0f} kHz; el máximo es 625 kHz." if cls else f"Pmod {n}: SCLK llega a {mhz} MHz; el máximo es {20 if n == 'AD1' else 30} MHz.")
 
 
 LIM_TRAZAS = 60000
@@ -1536,8 +1693,10 @@ def ejecuta(p, ips, so, elf, d, res, ruta):
     # Como un terminal real: "\r\n", el "\n\r" de las plantillas de Xilinx y el "\r\r\n" de su printf son un solo salto de línea
     res["uart"] = re.sub(r"\r*\n\r?|\r+", "\n", "".join(chr(c) for c, _ in crudo))[:20000] if crudo else lee("uart.txt")[:20000]
     res["uart_t"] = crudo[:4000]
-    sm = lambda niv, t: res["mensajes"].append(dict(nivel=niv, texto=t, origen="Simulación"))
+    sm = lambda niv, t, **k: res["mensajes"].append(dict(nivel=niv, texto=t, origen="Simulación", **k))
     avisos_log(log, sm)
+    if elf:
+        aviso_sleep(p, sm)
     if rc is None:
         sm("error", "La simulación ha superado el tiempo máximo. Reduce la duración.")
     elif "Machine paused" not in log:
@@ -1720,6 +1879,14 @@ def simula(proyecto):
     return res
 
 
+def cabeceras():
+    """Las cabeceras de Xilinx con las que se compila el C, para consultarlas en solo lectura (como bsp/include en Vitis)."""
+    d, s = ESW / "XilinxProcessorIPLib/drivers", ESW / "lib/bsp/standalone/src"
+    fs = [d / "gpio/src/xgpio.h", AQUI / "bsp/tmrctr/xtmrctr.h", AQUI / "bsp/tmrctr/xtmrctr_l.h", d / "scugic/src/xscugic.h", d / "scutimer/src/xscutimer.h", d / "uartps/src/xuartps_hw.h",
+          s / "arm/cortexa9/xtime_l.h", s / "common/sleep.h", s / "arm/common/xil_exception.h", s / "common/xil_io.h", s / "common/xil_printf.h"]
+    return {f.name: f.read_text(encoding="utf-8", errors="replace") for f in fs if f.is_file()}
+
+
 @con_placa
 def generados(proyecto):
     """Ficheros que se muestran en solo lectura."""
@@ -1734,6 +1901,8 @@ def generados(proyecto):
     cab = "".join(f"-- ERROR: {t}\n" for t in err) + ("-- Los componentes propios no aparecen hasta que se corrijan.\n\n" if err else "")
     r = {"sistema.vhd": cab + genera_vhdl(ips, p), **({"xbus.h": genera_xbus(p)} if p.get("cpu") else {"xparameters.h": genera_xparameters(p, ips)})}
     r.update(drivers(p))
+    if "ps7" in p["bloques"]:
+        r.update(cabeceras())
     return r
 
 
@@ -1760,9 +1929,11 @@ def solucion_guia(gid, placa="zybo"):
     g = json.loads(f.read_text(encoding="utf-8"))
     fu = g["fuentes"]
     for b, x in g.get("propios", {}).items():
+        if x.get("xtmrctr"):       # AXI Timer: IP del catálogo, igual en la partida y en la solución
+            continue
         fu[b] = {y.name: y.read_text(encoding="utf-8") for y in (d / "nexys" if placa != "zybo" and (d / "nexys").is_dir() else d).glob("*.vhd")}
         c = next((c for c in interfaz(fu[b], x.get("top")).get("componentes", []) if c["top"] == x.get("top")), None)
-        if c:
+        if c and "puertos" in c:
             x["puertos"] = c["puertos"]
     if (d / "main.c").exists():
         fu["neorv32" if "neorv32" in g["bloques"] else "ps7"] = {"main.c": (d / "main.c").read_text(encoding="utf-8")}
@@ -1791,6 +1962,13 @@ def interfaz(fuentes, top=None):
         return r
     except CO.ErrorVHDL as e:
         return dict(ok=False, error=e.mensaje())
+
+
+def ip_timer():
+    """AXI Timer del catálogo: el componente y su envoltorio, para añadirlo al diagrama."""
+    txt = CO.envoltorio_timer("axi_timer")
+    r = interfaz({"axi_timer.vhd": txt}, "axi_timer")
+    return dict(componente=r["componentes"][0], ficheros={"axi_timer.vhd": txt})
 
 
 def catalogo(profesor=False):
@@ -1914,4 +2092,4 @@ def _catalogo(profesor):
     pl = {i: dict(placas.publica(q), plantilla=lee("modulos", q["xdc_rtl"])) for i in placas.disponibles() for q in [placas.carga(i)]}
     # ext_reservados: nombres que el motor no da a los puertos unidos a EXT (los de los IP); la web calcula con ellos
     # el nombre {puerto}_{k} que muestra en el diagrama, con la misma regla que generar()
-    return dict(profesor=bool(profesor), plantillas=r, soluciones=sol, ejemplos=ej, ext_reservados=sorted({n.lower() for i in IPS for n, _, _ in IPS[i]["puertos"]}), xdc_rtl=lee("modulos", PLACA["xdc_rtl"]), placa=placas.publica(PLACA), placas=pl, placa_defecto=PLACA_DEFECTO)
+    return dict(profesor=bool(profesor), axi_timer=ip_timer(), plantillas=r, soluciones=sol, ejemplos=ej, ext_reservados=sorted({n.lower() for i in IPS for n, _, _ in IPS[i]["puertos"]}), xdc_rtl=lee("modulos", PLACA["xdc_rtl"]), placa=placas.publica(PLACA), placas=pl, placa_defecto=PLACA_DEFECTO)

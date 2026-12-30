@@ -113,7 +113,7 @@ class H(BaseHTTPRequestHandler):
         if not self.local():
             return
         n = int(self.headers.get("Content-Length") or 0)
-        if n > (45_000_000 if self.path == "/api/importa" else 3_000_000) or "application/json" not in (self.headers.get("Content-Type") or ""):
+        if n > (210_000_000 if self.path == "/api/importa" else 3_000_000) or "application/json" not in (self.headers.get("Content-Type") or ""):
             return self.responde(400, {"error": "Petición no válida"})
         try:
             p = json.loads(self.rfile.read(n))

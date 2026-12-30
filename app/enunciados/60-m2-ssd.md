@@ -29,7 +29,7 @@ Desde C, con el driver que genera SiDiLab (`axi_ssd.h`):
 
 ```c
 #define SSD XPAR_AXI_SSD_0_S00_AXI_BASEADDR
-axi_ssd_mWriteReg(SSD, axi_ssd_S00_AXI_SLV_REG0_OFFSET, 0x42);
+AXI_SSD_mWriteReg(SSD, AXI_SSD_S00_AXI_SLV_REG0_OFFSET, 0x42);
 ```
 
 ## Pasos guiados

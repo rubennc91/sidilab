@@ -27,7 +27,7 @@ function crearSenales(api){apiFC=apiFC||api;let memo=new Map(),mr=null;const cte
   if(/^(enc|swt|btn)$/.test(a)&&DEV[a].j1.slice(0,4).includes(b)){const h=R.banco[a]?.split('.');if(h&&h[0]!='JF'&&!R.pines[PMOD[h[0]]?.[+h[1]+DEV[a].j1.indexOf(b)]]){
     const k=({swt:0,btn:4,enc:8})[a]+DEV[a].j1.indexOf(b),T=R.trazas.pmods||[],n='pm'+k;if(mr!=R){memo=new Map();mr=R}
     if(!memo.has(n)){const o=[];let u=-1;for(const[c,m]of T){const v=m>>k&1;if(v!=u){o.push([c,v*3.3]);u=v}}memo.set(n,o.length?ev(o):cte(0))}return memo.get(n)}}
-  if(DEV[a]){const h=R.banco[a]?.split('.');return h&&h[0]!='JF'?pin(h[0],+h[1]+DEV[a].j1.indexOf(b)):/^D[01]$/.test(b)?digital('_ad1_'+b.toLowerCase()):cte(0)}return pin(a,+b)}
+  if(DEV[a]){const h=R.banco[a]?.split('.');const q2=numPin(a,b,R.banco);/* patillas 1-6 y, en los Pmods de 12 pines, 7-12 */return h&&h[0]!='JF'&&q2?pin(q2[0],q2[1]):/^D[01]$/.test(b)?digital('_ad1_'+b.toLowerCase()):cte(0)}return pin(a,+b)}
  const media=s=>{if(s.cte!=null)return s.cte;let u=0,n=0;if(s.ev){const p=s.ev,M=api.M();for(let i=0;i<p.length;i++)u+=p[i][1]*((p[i+1]?.[0]??M)-p[i][0]);return u/(M-p[0][0]||1)}const T=s.per||5e5;for(;n<400;n++)u+=s.f((n+.5)/400*T);return u/400};
  return{senal,media,fuente}}
 
@@ -171,7 +171,7 @@ function crearGen(api){apiFC=apiFC||api;const el=document.getElementById('i-ge-c
 /* ================= MULTIMETRO ================= */
 const MMOD=[['OFF','OFF',-75],['VDC','V ⎓',-45],['VAC','V ~',-15],['HZ','Hz',15],['OHM','Ω',45],['CON','•)))',75]];
 function crearMulti(api,S){const el=document.getElementById('i-mm-c');let hold=null,ul={v:'',u:'',n:''};
- const red=q=>{if(!q)return null;let[a,b]=q.split('.');const B=api.E().banco;if(/^G[J\d]/.test(b)||(!DEV[a]&&/^(5|11)$/.test(b)))return'GND';if(/^V\d/.test(b)||(!DEV[a]&&/^(6|12)$/.test(b)))return'VCC';if(DEV[a]&&DEV[a].j1.includes(b)&&B[a]){const h=B[a].split('.');return h[0]+'.'+(+h[1]+DEV[a].j1.indexOf(b))}if([B.j1a,B.j1b].includes(q)&&B.j1a&&B.j1b)return[B.j1a,B.j1b].sort()[0];return q};
+ const red=q=>{if(!q)return null;let[a,b]=q.split('.');const B=api.E().banco;if(/^G[J\d]/.test(b)||(!DEV[a]&&/^(5|11)$/.test(b)))return'GND';if(/^V\d/.test(b)||(!DEV[a]&&/^(6|12)$/.test(b)))return'VCC';{const p=DEV[a]&&numPin(a,b,B);if(p)return p.join('.')}if([B.j1a,B.j1b].includes(q)&&B.j1a&&B.j1b)return[B.j1a,B.j1b].sort()[0];return q};
  function lee(){const m=api.E().mm.modo,B=api.E().banco;if(m=='OFF')return{v:'',u:'',n:''};const r=B.mr,n=B.mn,j=()=>(Math.random()-.5)*.0012;
   if(m=='OHM'||m=='CON'){const a=red(r),b=red(n);if(a&&a==b)return{v:m=='CON'?'000.2':'0.2',u:'Ω',n:m=='CON'?'Pitido: hay continuidad':''};return{v:'OL',u:m=='OHM'?'MΩ':'Ω',n:a&&b?'La placa está alimentada: mide resistencia y continuidad sin tensión':'Coloca las dos puntas'}}
   if(!r||!n)return m=='HZ'?{v:'0.000',u:'Hz',n:'Coloca las dos puntas'}:{v:(j()*8*1e3).toFixed(1),u:'mV',n:'Coloca las dos puntas'};

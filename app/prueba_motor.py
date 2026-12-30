@@ -55,7 +55,7 @@ if __name__ == "__main__":
     p = proy(True); p["fuentes"]["axi_da2"]["da2_ctrl.vhd"] = p["fuentes"]["axi_da2"]["da2_ctrl.vhd"].replace("if bits = 16 then", "if bits = 12 then")
     r = corre("trama corta", p); assert any("menos de 16" in m["texto"] for m in r["mensajes"])
     p = proy(True); p["fuentes"]["axi_ad1"]["ad1_ctrl.vhd"] = p["fuentes"]["axi_ad1"]["ad1_ctrl.vhd"].replace(":= 2)", ":= 1)")
-    r = corre("SCLK a 25 MHz", p); assert any("25.0 MHz" in m["texto"] for m in r["mensajes"])
+    r = corre("SCLK a 25 MHz", p); assert any("25,0 MHz" in m["texto"] for m in r["mensajes"])
     p = proy(True); p["banco"]["ad1"] = "JE.7"
     r = corre("AD1 en un conector que no es el del XDC", p); assert any("no asigna ningún puerto" in m["texto"] for m in r["mensajes"]) and "100 muestras" in r["uart"]
     for a, b in zip("V15 W15 T11 T10".split(), "V13 U17 T17 Y17".split()): p["fuentes"]["pines"]["zybo.xdc"] = p["fuentes"]["pines"]["zybo.xdc"].replace(f"PACKAGE_PIN {a} ", f"PACKAGE_PIN {b} ")
@@ -103,7 +103,7 @@ if __name__ == "__main__":
               banco=proy(True)["banco"], instrumentos=proy(True)["instrumentos"])
     g = motor.generados(pe)
     assert "#define XPAR_AXI_AD1_0_S_AXI_BASEADDR 0x43C00000" in g["xparameters.h"] and "#define XPAR_FABRIC_AXI_AD1_0_IRQ_INTR 61U" in g["xparameters.h"], g["xparameters.h"]
-    assert "axi_ad1.h" in g and "axi_ad1_S_AXI_SLV_REG3_OFFSET 12" in g["axi_ad1.h"] and "ad1_cs_0 : out std_logic" in g["sistema.vhd"]
+    assert "axi_ad1.h" in g and "AXI_AD1_S_AXI_SLV_REG3_OFFSET 12" in g["axi_ad1.h"] and "axi_ad1_mWriteReg AXI_AD1_mWriteReg" in g["axi_ad1.h"] and "ad1_cs_0 : out std_logic" in g["sistema.vhd"]
     r = corre("componentes propios (solución subida como IP del alumno)", pe); assert r["ok"] and "100 muestras" in r["uart"], r["mensajes"]
     a, d = tramas(r, ("ad1_cs_0", "ad1_sclk_0", "ad1_d0_0", "ad1_d1_0")), tramas(r, ("da2_sync_0", "da2_sclk_0", "da2_dina_0", "da2_dinb_0"))
     n = min(len(a), len(d)); assert n > 250 and all(a[i][0] == d[i][0] and d[i][1] == 4095 - a[i][0] for i in range(n-1)), "DAC != ADC (propios)"
@@ -349,11 +349,11 @@ if __name__ == "__main__":
         """En la Nexys: enunciados/<id>.<placa>.json, la solución de soluciones/guias/<id>/nexys/ y <placa>.xdc."""
         g = json.loads((motor.AQUI / "enunciados" / (f"{gid}.json" if placa == "zybo" else f"{gid}.{placa}.json")).read_text(encoding="utf-8")); d = motor.AQUI / "soluciones" / "guias" / gid
         fu = {k: dict(v) for k, v in g["fuentes"].items()}
-        for b in g.get("propios", {}):
+        for b in [b for b, x in g.get("propios", {}).items() if not x.get("xtmrctr")]:
             fu[b] = {x.name: x.read_text(encoding="utf-8") for x in (d / "nexys" if placa != "zybo" and (d / "nexys").is_dir() else d).glob("*.vhd")}
         if (d / "main.c").exists(): fu["neorv32" if "neorv32" in g["bloques"] else "ps7"] = {"main.c": (d / "main.c").read_text(encoding="utf-8")}
         fu["pines"] = {f"{placa}.xdc": (d / f"{placa}.xdc").read_text(encoding="utf-8")}
-        return dict(placa=g.get("placa", "zybo"), bloques=g["bloques"], propios={b: {} for b in g.get("propios", {})}, fuentes=fu, conexiones=g["conexiones"], banco=g["banco"], instrumentos={**g["ins"], **ins},
+        return dict(placa=g.get("placa", "zybo"), bloques=g["bloques"], propios={b: {"top": x["top"], "xtmrctr": True} if x.get("xtmrctr") else {} for b, x in g.get("propios", {}).items()}, fuentes=fu, conexiones=g["conexiones"], banco=g["banco"], instrumentos={**g["ins"], **ins},
                     **{k: g[k] for k in ("uart_rx", "teclado") if k in g})
     def bus(r, n, w, k=-1):
         s_ = r["trazas"]["senales"]; return sum((r["trazas"]["digital"][k][1] >> s_.index(f"{n}{i}") & 1) << i for i in range(w))
@@ -381,6 +381,9 @@ if __name__ == "__main__":
         r = corre(f"guía H1 en {pl}, vaivén", {**hn, "instrumentos": {**hn["instrumentos"], "ms": 0.75, "sw": 1}}); ok(r, bus(r, "ld", 8) == 128, bus(r, "ld", 8))
     print("    guía H1 en la Nexys 4 y la Nexys 4 DDR: contador 20 a 2,05 ms y LD7 a 0,75 ms")
     # Guías H2-H15 en las tres placas: en la Nexys, su proyecto de partida, la solución de nexys/ (100 MHz) y su XDC
+    def con(p, **ins): return {**p, "instrumentos": {**p["instrumentos"], **ins}}
+    def filas(r):
+        ol = r["trazas"]["oled"]; return ol, [bin(int(ol[-1][2][y * 32:(y + 1) * 32], 16))[2:].zfill(128) for y in range(32)]
     for PLX in ("zybo", "nexys4", "nexys4ddr"):
         SUF = "" if PLX == "zybo" else f"[{PLX}] "
         def BT(*b, n=4 if PLX == "zybo" else PG.BTN_N[PLX]): return list(b) + [None] * (n - len(b))
@@ -395,7 +398,6 @@ if __name__ == "__main__":
         h4 = guia("23-h4-ssd2", PLX)
         r = corre(SUF + "guía H4", {**h4, "instrumentos": {**h4["instrumentos"], "ms": 12.25}}); ok(r, ssd(r) == {1: 2, 0: 4}, ssd(r))
         print(f"    {SUF}guía H3 (un dígito): 5 con C = 1 y A con C = 0; guía H4 (dos dígitos): 24 a 12,25 ms")
-        def con(p, **ins): return {**p, "instrumentos": {**p["instrumentos"], **ins}}
         h5 = guia("24-h5-enc", PLX)
         r = corre(SUF + "guía H5, horario", h5); ok(r, bus(r, "ld", 8) == 5, bus(r, "ld", 8))
         # el puente registra las salidas del ENC (bits 8 y 9 de pmods) para el osciloscopio: 5 detenciones = 10 cambios de A y 10 de B
@@ -420,9 +422,43 @@ if __name__ == "__main__":
         r = corre(SUF + "guía H12, A0", h12); a0 = bus(r, "ld", 8); ok(r, abs(a0 - 77) <= 1 and not any("AD1" in m["texto"] for m in r["mensajes"]), a0, r["mensajes"])
         r = corre(SUF + "guía H12, A1", con(h12, sw=1)); a1 = bus(r, "ld", 8); ok(r, abs(a1 - 155) <= 1, a1)
         print(f"    {SUF}guía H10 (DA2): {da[1]:.3f} V con SW = 8; guía H11: sierra y triángulo; guía H12 (AD1): {a0} y {a1} con 1 y 2 V")
+        if PLX == "zybo":   # avisos de protocolo del AD1 y el DA2, con las soluciones de H10 y H12 estropeadas a propósito
+            def mal(p, b_, f_, *cambios):
+                t = p["fuentes"][b_][f_]
+                for v_, n_ in cambios: assert v_ in t, v_; t = t.replace(v_, n_)
+                return {**p, "fuentes": {**p["fuentes"], b_: {f_: t}}}
+            def dice(r, *txt): return [m["texto"] for m in r["mensajes"] if all(x in m["texto"] for x in txt)]
+            h10 = guia("29-h10-da2-fijo", PLX)
+            r = corre("DA2 con PD = 01", mal(h10, "dac_fijo", "dac_fijo.vhd", ('"0000" & sw', '"0001" & sw')))
+            ok(r, dice(r, "PD1 PD0", "00 01 100000000000") and r["trazas"]["dac"][-1][1] < 0.01 and r["protocolo"]["DA2"]["apagadas"] > 0, r["mensajes"], r["trazas"]["dac"][-1])
+            r = corre("DA2 con 17 flancos", mal(h10, "dac_fijo", "dac_fijo.vhd", ("1 + 32 * MEDIO", "1 + 34 * MEDIO"),
+                      ("dina <= palabra(15 - k); dinb <= palabra(15 - k);", "if k < 16 then dina <= palabra(15 - k); dinb <= palabra(15 - k); end if;")))
+            ok(r, dice(r, "DA2", "más de 16 flancos") and abs(r["trazas"]["dac"][-1][1] - 1.65) < 0.02 and not dice(r, "menos de 16"), r["mensajes"])
+            r = corre("DA2 con SYNC siempre a 0", mal(h10, "dac_fijo", "dac_fijo.vhd", ("sync <= '1'; sclk", "sync <= '0'; sclk")))
+            ok(r, dice(r, "DA2", "SYNC sigue a 0"), r["mensajes"])
+            r = corre("AD1 con CS siempre a 0", mal(h12, "adc_lee", "adc_lee.vhd", ("cs <= not activo;", "cs <= '0';")))
+            ok(r, dice(r, "AD1", "CS sigue a 0") and r["protocolo"]["AD1"]["tramas"] == 1, r["mensajes"], r["protocolo"]["AD1"])
+            r = corre("AD1 a más de 1 MSPS", mal(h12, "adc_lee", "adc_lee.vhd", ("PERIODO : natural := 1_250", "PERIODO : natural := 60"), ("MEDIO   : natural := 4", "MEDIO   : natural := 1")))
+            ok(r, dice(r, "AD1", "menos de 1 µs") and r["protocolo"]["AD1"]["ciclos_por_trama"] == 60, r["mensajes"], r["protocolo"]["AD1"])
+            ok(r, not dice(r, "AD1", "más de 16"), r["mensajes"])
+            print("    avisos de protocolo: DA2 con PD = 01 (y salida a 0 V), con 17 flancos y con SYNC fijo; AD1 con CS fijo y a más de 1 MSPS")
+            # Errores llevados al fichero y la línea del alumno: sistema.vhd (generado), señal con dos asignaciones, enlace de C y cabeceras
+            def err(r): return [(m.get("fichero"), m.get("linea"), m["texto"]) for m in r["mensajes"] if m["nivel"] == "error"]
+            P_ = proy(True); ax = P_["fuentes"]["axi_ad1"]["axi_ad1.vhd"]
+            r = corre("IP AXI con un puerto renombrado", {**P_, "fuentes": {**P_["fuentes"], "axi_ad1": {**P_["fuentes"]["axi_ad1"], "axi_ad1.vhd": ax.replace("ad1_cs", "ad1_cs_x")}}})
+            e = err(r); assert e and e[0][0] == "axi_ad1.vhd" and "puerto ad1_cs de axi_ad1" in e[0][2] and not any(x[0] == "sistema.vhd" for x in e), e
+            h1b = guia("20-h1-8ld"); v_ = h1b["fuentes"]["luces"]["luces.vhd"]; v2_ = v_.replace("  process (clk) begin", "  ld(0) <= '1';\n  process (clk) begin", 1)
+            r = corre("señal con dos asignaciones", {**h1b, "fuentes": {**h1b["fuentes"], "luces": {"luces.vhd": v2_}}}); e = err(r)
+            ls_ = [k for k, l in enumerate(v2_.split("\n"), 1) if re.search(r"\bld\b.*<=", l)]
+            assert e and e[0][0] == "luces.vhd" and e[0][1] == ls_[-1] and f"líneas {ls_[0]} y {ls_[-1]}" in e[0][2], (e, ls_)
+            c_ = P_["fuentes"]["ps7"]["main.c"]; ps = lambda **f: {**P_, "fuentes": {**P_["fuentes"], "ps7": f}}
+            r = corre("C: función sin definir", ps(**{"main.c": c_ + "\nvoid f(void) { no_existe(); }\n"})); e = err(r)
+            assert e == [("main.c", c_.count("\n") + 2, e[0][2])] and "no_existe()" in e[0][2] and not any("collect2" in x[2] for x in e), e
+            r = corre("C: sin main", ps(**{"main.c": c_.replace("int main", "int main2", 1)})); e = err(r); assert len(e) == 1 and "No hay función main" in e[0][2], e
+            r = corre("C: cabecera sin ;", ps(**{"util.h": "#define A 1\nint h(void)\n", "main.c": '#include "util.h"\n' + c_})); e = err(r)
+            assert len(e) == 1 and e[0][0] == "main.c" and "cabecera del sistema" in e[0][2], e
+            print("    errores en el fichero del alumno: puerto renombrado (no sistema.vhd), dos asignaciones, función sin definir, sin main y cabecera sin ;")
         r = corre(SUF + "guía H13", guia("32-h13-cls", PLX)); cl = r["trazas"]["cls"]; ok(r, cl and cl[-1][2:] == ["Hola, SiDiLab   ", "SW = 0101       "] and not any("CLS" in m["texto"] for m in r["mensajes"]), cl[-1:], r["mensajes"])
-        def filas(r):
-            ol = r["trazas"]["oled"]; return ol, [bin(int(ol[-1][2][y * 32:(y + 1) * 32], 16))[2:].zfill(128) for y in range(32)]
         r = corre(SUF + "guía H14", guia("33-h14-oled1", PLX)); ol, fi = filas(r)
         ok(r, ol[-1][1] & 1 and all(f == "1" * 128 for f in fi) and r["protocolo"]["OLED"]["tramas"] == 13 and not any("OLED" in m["texto"] for m in r["mensajes"]), ol[-1][:2], r["mensajes"])
         r = corre(SUF + "guía H15", guia("34-h15-oled2", PLX)); ol, fi = filas(r)
@@ -499,6 +535,13 @@ if __name__ == "__main__":
         for t, d in r["trazas"]["digital"]:
             if (d >> k & 1) != ant: ant = d >> k & 1; out.append((t, ant))
         return out
+    # El botón «Cargar solución» de todas las guías, en todas sus placas
+    for f_ in sorted((motor.AQUI / "enunciados").glob("*.json")):
+        gid_, _, pl_ = f_.stem.partition("."); sg_ = motor.solucion_guia(gid_, pl_ or "zybo")
+        assert all(sg_["fuentes"].get(b_) or x_.get("xtmrctr") for b_, x_ in sg_.get("propios", {}).items()) and (gid_ != "51-s12-axi-timer" or sg_["fuentes"]["axi_timer_0"]), f_.name
+    assert "PACKAGE_PIN U14  IOSTANDARD LVCMOS33 } [get_ports { pwm0_0 }]" in guia("51-s12-axi-timer")["fuentes"]["pines"]["zybo.xdc"]      # el paso 4 mide el PWM en el pin 7 de JD
+    gen_ = motor.generados(guia("51-s12-axi-timer"))
+    assert all("#define" in gen_.get(f_, "") for f_ in ("xparameters.h", "xgpio.h", "xtmrctr.h", "xtmrctr_l.h", "xscugic.h", "xil_exception.h", "xscutimer.h", "xtime_l.h", "sleep.h", "xuartps_hw.h", "xil_printf.h", "xil_io.h")), list(gen_)
     s1 = guia("40-s1-uart"); s1["uart_rx"] = dict(texto="ab", ms=1)
     r = corre("guía S1", s1); ok(r, "Hola, SiDiLab" in r["uart"] and "Tecla 1: A (97)" in r["uart"] and "Tecla 2: B (98)" in r["uart"], r["uart"])
     r = corre("guía S2", guia("41-s2-gpio")); ok(r, bus(r, "gpio_o", 8) == 0x25, hex(bus(r, "gpio_o", 8)))
@@ -523,6 +566,13 @@ if __name__ == "__main__":
     r = corre("guía S11", guia("50-s11-hb5")); en = cambios(r, "gpio_o1"); alto = sum(b[0] - a[0] for a, b in zip(en, en[1:]) if a[1]); total = en[-1][0] - en[1][0]
     ok(r, 0.5 < alto / total < 0.62 and r["trazas"]["motor"][-1][1] > 20 and not any("DIR" in m["texto"] for m in r["mensajes"]), alto / total, r["trazas"]["motor"][-1])
     print(f"    guía S10 (CLS por software): saludo y SW; guía S11 (PWM por software): ciclo de trabajo {alto / total:.2f}, {r['trazas']['motor'][-1][1]:.0f} rpm a los 10 ms")
+    # S12: AXI Timer (sidilab_axi_timer) con el controlador xtmrctr de Xilinx: interrupción cada 1 ms, PWM y captura
+    r = corre("guía S12", guia("51-s12-axi-timer")); l7 = [t for t, _ in cambios(r, "gpio_o7")][1:]; pw = cambios(r, "pwm0_0")[1:]
+    ok(r, len(l7) >= 4 and all(abs(b - a - 50000) < 200 for a, b in zip(l7, l7[1:])), l7)
+    ok(r, len(pw) > 60 and {b[0] - a[0] for a, b in zip(pw, pw[1:]) if a[1]} == {1500} and {b[0] - a[0] for a, b in zip(pw, pw[1:]) if not a[1]} == {3500}, pw[:6])
+    ok(r, "Periodo: 5000 ciclos, 100.00 us" in r["uart"] and not r["mensajes"], r["uart"], r["mensajes"])
+    r = corre("guía S12 con SW = 9", guia("51-s12-axi-timer", sw=9)); pw = cambios(r, "pwm0_0")[1:]; ok(r, {b[0] - a[0] for a, b in zip(pw, pw[1:]) if a[1]} == {4500}, pw[:6])
+    print(f"    guía S12 (AXI Timer): interrupción cada {(l7[1] - l7[0]) / 50000:.3f} ms, PWM de 100 us al 30 y al 90 % y periodo medido por captura")
     # Itinerario mixto: periférico propio con la plantilla AXI de Vivado; los puertos externos se llaman <puerto>_0
     r = corre("guía M2", guia("60-m2-ssd")); ok(r, ssd(r, 20, "seg_0", "c_0") == {1: 4, 0: 2}, ssd(r, 20, "seg_0", "c_0"))
     print("    guía M2 (periférico del SSD): «42»")
@@ -629,4 +679,39 @@ if __name__ == "__main__":
         mal = importa.importa(dict(ficheros=[dict(nombre="x.zip", datos=base64.b64encode(b"no").decode())]))
         assert not mal["ok"] and "zip" in mal["mensajes"][0]["texto"], mal
         print("    importar de Vivado: block design con IP propia y AXI GPIO; los interruptores (0101) salen en el display (05)")
+    # Fallos encontrados con proyectos reales de Vivado (30-12-2026)
+    import io, os, zipfile, importa, componentes as CO
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as zz:       # XSA con la flash dentro (31 a 67 MB en las entregas): solo se lee el .hwh
+        zz.writestr("design_1.hwh", "<X/>"); zz.writestr("BOOT.bin", os.urandom(31_000_000))
+    q = importa.lee([dict(nombre="a.xsa", datos=base64.b64encode(z.getvalue()).decode())])
+    assert len(q["a.xsa"]) < 1000 and importa._hwh(q) == "<X/>"
+    if D.is_dir():       # sin el VHDL de una IP hay que decirlo, no coger otra entidad del proyecto
+        z = io.BytesIO()
+        with zipfile.ZipFile(D / "sidilab_exportado.zip") as a, zipfile.ZipFile(z, "w") as zz:
+            for i in a.infolist():
+                if "/ip/" not in "/" + i.filename.replace("\\", "/"): zz.writestr(i, a.read(i))
+            zz.writestr("otro.vhd", "entity otro is port (seg : out bit; x : in bit); end; architecture a of otro is begin seg <= x; end;")
+        r = importa.importa(dict(ficheros=[dict(nombre="x.zip", datos=base64.b64encode(z.getvalue()).decode())]))
+        assert not r["ok"] and "falta el VHDL de la IP axi_ssd" in r["mensajes"][-1]["texto"], r["mensajes"]
+    # dos IP con la misma entidad dentro (en Vivado cada una va en su biblioteca) y abs() de integer, que GHDL no sintetiza
+    lib = "library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;\n"
+    sub = lambda e: lib + f"entity cta is port (e : in std_logic_vector(3 downto 0); s : out std_logic_vector(3 downto 0)); end cta;\narchitecture cta_2 of cta is begin s <= {e}; end cta_2;\n"
+    sup = lambda n: lib + (f"entity {n} is port (e_{n} : in std_logic_vector(3 downto 0); s_{n} : out std_logic_vector(3 downto 0)); end {n};\narchitecture a of {n} is\n"
+                           f"  component cta is port (e : in std_logic_vector(3 downto 0); s : out std_logic_vector(3 downto 0)); end component;\nbegin\n  u : cta port map (e => e_{n}, s => s_{n});\nend a;\n")
+    usados = set(); f1, _ = CO.renombra({"uno.vhd": sup("uno"), "cta.vhd": sub("std_logic_vector(to_unsigned(abs(to_integer(signed(e))), 4))")}, usados)
+    f2, cam = CO.renombra({"dos.vhd": sup("dos"), "cta.vhd": sub("not e")}, usados)
+    assert cam == {"cta": "cta_3", "cta.vhd": "cta_3.vhd"} or cam == {"cta": "cta_3", "cta.vhd": "cta_2.vhd"}, cam      # cta_2 ya es la arquitectura
+    r = corre("dos componentes con la misma entidad y abs() de integer", dict(bloques=["pines", "uno", "dos"], propios=dict(uno={}, dos={}), conexiones=[],
+              fuentes=dict(uno=f1, dos=f2, pines={"zybo.xdc": "\n".join(f"set_property -dict {{ PACKAGE_PIN {pk} IOSTANDARD LVCMOS33 }} [get_ports {{ {n}[{i}] }}]" for n, ps in
+                       (("e_uno", motor.SW), ("s_uno", "V15 W15 T11 T10".split()), ("e_dos", motor.BTN), ("s_dos", "T14 T15 P14 R14".split())) for i, pk in enumerate(ps))}), instrumentos=dict(ms=0.1, sw=0b1101)))
+    assert r["ok"], r["mensajes"]
+    sg = r["trazas"]["senales"]; v = r["trazas"]["digital"][-1][1]; lee4 = lambda n: sum((v >> next(k for k, x in enumerate(sg) if x.startswith(n) and x.rstrip("]_0 ").endswith(str(i)) or x in (f"{n}[{i}]", f"{n}{i}", f"{n}_{i}")) & 1) << i for i in range(4))
+    assert lee4("s_uno") == 3 and lee4("s_dos") == 15, (sg, bin(v))       # |1101| = |-3| = 3 y not 0000
+    ps = lambda c: motor.simula(dict(bloques=["ps7", "axi_gpio"], conexiones=[["ps7.M_AXI", "axi_gpio.S_AXI"]], fuentes=dict(ps7=c), instrumentos=dict(ms=1)))
+    r = ps({"main.c": '#include "MI_ip.h"\n#include "sleep.h"\n#include "xil_printf.h"\nint main(void) {\n  xil_printf("n=%d\\r\\n", N);\n  /* sleep(9); */\n  sleep(2);\n  while (1);\n}\n', "mi_ip.h": "#define N 7\n"})
+    assert "n=7" in r["uart"] and any("sleep(2) espera 2000 ms" in m["texto"] and m["linea"] == 7 for m in r["mensajes"]), (r["uart"], r["mensajes"])
+    r = ps({"a.c": "int main(void) { return 0; }\n", "b.c": "\nint main(void) { return 1; }\n"})
+    assert not r["ok"] and any("main está definida en más de un sitio" in m["texto"] and "a.c, línea 1" in m["texto"] and "b.c, línea 2" in m["texto"] for m in r["mensajes"]), r["mensajes"]
+    print("    proyectos reales: XSA grande, IP sin su VHDL, entidades repetidas, abs() de integer, #include sin distinguir mayúsculas, sleep() largo y dos main()")
     print("TODO OK")

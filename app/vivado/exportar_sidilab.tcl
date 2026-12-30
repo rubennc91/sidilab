@@ -85,6 +85,10 @@ namespace eval sidilab {
         }
         if {$n} { aviso "fuentes del proyecto: $n ficheros." }
 
+        if {!$n && ![llength $bds]} {
+            error "SiDiLab: el proyecto no tiene block design ni fuentes VHDL o Verilog. Comprueba que has abierto el proyecto correcto y que sus fuentes no salen en rojo (rutas perdidas)."
+        }
+
         # 3. Restricciones
         set n 0
         foreach f [get_files -quiet -of_objects [get_filesets -filter {FILESET_TYPE == Constrs}] -filter {FILE_TYPE == XDC}] {

@@ -1,0 +1,187 @@
+{
+ "bloques": [
+  "ps7",
+  "pines",
+  "axi_gpio",
+  "axi_timer_0",
+  "axi_timer_1"
+ ],
+ "conexiones": [
+  [
+   "ps7.M_AXI",
+   "axi_gpio.S_AXI"
+  ],
+  [
+   "axi_gpio.IRQ",
+   "ps7.IRQ_F2P"
+  ],
+  [
+   "axi_gpio.GPIO",
+   "pines.AXI_GPIO"
+  ],
+  [
+   "ps7.M_AXI",
+   "axi_timer_0.S_AXI"
+  ],
+  [
+   "ps7.M_AXI",
+   "axi_timer_1.S_AXI"
+  ],
+  [
+   "axi_timer_0.interrupt",
+   "ps7.IRQ_F2P"
+  ],
+  [
+   "axi_timer_1.pwm0",
+   "pines.EXT"
+  ],
+  [
+   "axi_timer_1.pwm0",
+   "axi_timer_0.capturetrig1"
+  ]
+ ],
+ "mesa": [
+  "8ld"
+ ],
+ "fuentes": {
+  "ps7": {
+   "main.c": "/* Guía S12: interrupción periódica, PWM y captura con el AXI Timer. */\n#include <stdio.h>\n#include \"xparameters.h\"\n#include \"xgpio.h\"\n#include \"sleep.h\"\n#include \"xtmrctr.h\"\n#include \"xscugic.h\"\n#include \"xil_exception.h\"\n\nint main(void)\n{\n    XGpio g;\n    XGpio_Initialize(&g, XPAR_GPIO_0_DEVICE_ID);\n    XGpio_SetDataDirection(&g, 1, 0x00);   /* canal 1: 8 salidas */\n    XGpio_SetDataDirection(&g, 2, 0xFF);   /* canal 2: 8 entradas */\n    while (1) {\n        /* completar */\n    }\n}\n"
+  },
+  "pines": {
+   "zybo.xdc": "## Pines de la Zybo Z7-10 para un proyecto solo de PL (sin procesador), como el XDC maestro de Digilent.\n## Quita el # de las líneas que uses y cambia el nombre entre llaves por el de tu puerto.\n\n## Reloj de 125 MHz de la placa: el reloj de tu diseño\n#set_property -dict { PACKAGE_PIN K17  IOSTANDARD LVCMOS33 } [get_ports { clk }];\n#create_clock -add -name sys_clk_pin -period 8.00 -waveform {0 4} [get_ports { clk }];\n\n## Interruptores\nset_property -dict { PACKAGE_PIN G15  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[0] }];\nset_property -dict { PACKAGE_PIN P15  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[1] }];\nset_property -dict { PACKAGE_PIN W13  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[2] }];\nset_property -dict { PACKAGE_PIN T16  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[3] }];\n\n## Botones\nset_property -dict { PACKAGE_PIN K18  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[4] }];\nset_property -dict { PACKAGE_PIN P16  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[5] }];\nset_property -dict { PACKAGE_PIN K19  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[6] }];\nset_property -dict { PACKAGE_PIN Y16  IOSTANDARD LVCMOS33 } [get_ports { gpio_i[7] }];\n\n## LEDs LD0-LD3\n#set_property -dict { PACKAGE_PIN M14  IOSTANDARD LVCMOS33 } [get_ports { led[0] }];\n#set_property -dict { PACKAGE_PIN M15  IOSTANDARD LVCMOS33 } [get_ports { led[1] }];\n#set_property -dict { PACKAGE_PIN G14  IOSTANDARD LVCMOS33 } [get_ports { led[2] }];\n#set_property -dict { PACKAGE_PIN D18  IOSTANDARD LVCMOS33 } [get_ports { led[3] }];\n\n## LED RGB LD6\n#set_property -dict { PACKAGE_PIN V16  IOSTANDARD LVCMOS33 } [get_ports { led6_r }];\n#set_property -dict { PACKAGE_PIN F17  IOSTANDARD LVCMOS33 } [get_ports { led6_g }];\n#set_property -dict { PACKAGE_PIN M17  IOSTANDARD LVCMOS33 } [get_ports { led6_b }];\n\n## Pmod JA (pines 1-4 y 7-10)\n#set_property -dict { PACKAGE_PIN N15  IOSTANDARD LVCMOS33 } [get_ports { ja[0] }];\n#set_property -dict { PACKAGE_PIN L14  IOSTANDARD LVCMOS33 } [get_ports { ja[1] }];\n#set_property -dict { PACKAGE_PIN K16  IOSTANDARD LVCMOS33 } [get_ports { ja[2] }];\n#set_property -dict { PACKAGE_PIN K14  IOSTANDARD LVCMOS33 } [get_ports { ja[3] }];\n#set_property -dict { PACKAGE_PIN N16  IOSTANDARD LVCMOS33 } [get_ports { ja[4] }];\n#set_property -dict { PACKAGE_PIN L15  IOSTANDARD LVCMOS33 } [get_ports { ja[5] }];\n#set_property -dict { PACKAGE_PIN J16  IOSTANDARD LVCMOS33 } [get_ports { ja[6] }];\n#set_property -dict { PACKAGE_PIN J14  IOSTANDARD LVCMOS33 } [get_ports { ja[7] }];\n\n## Pmod JC (pines 1-4 y 7-10)\nset_property -dict { PACKAGE_PIN V15  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[0] }];\nset_property -dict { PACKAGE_PIN W15  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[1] }];\nset_property -dict { PACKAGE_PIN T11  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[2] }];\nset_property -dict { PACKAGE_PIN T10  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[3] }];\nset_property -dict { PACKAGE_PIN W14  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[4] }];\nset_property -dict { PACKAGE_PIN Y14  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[5] }];\nset_property -dict { PACKAGE_PIN T12  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[6] }];\nset_property -dict { PACKAGE_PIN U12  IOSTANDARD LVCMOS33 } [get_ports { gpio_o[7] }];\n\n## Pmod JD (pines 1-4 y 7-10)\n#set_property -dict { PACKAGE_PIN T14  IOSTANDARD LVCMOS33 } [get_ports { jd[0] }];\n#set_property -dict { PACKAGE_PIN T15  IOSTANDARD LVCMOS33 } [get_ports { jd[1] }];\n#set_property -dict { PACKAGE_PIN P14  IOSTANDARD LVCMOS33 } [get_ports { jd[2] }];\n#set_property -dict { PACKAGE_PIN R14  IOSTANDARD LVCMOS33 } [get_ports { jd[3] }];\nset_property -dict { PACKAGE_PIN U14  IOSTANDARD LVCMOS33 } [get_ports { pwm0_0 }];\n#set_property -dict { PACKAGE_PIN U15  IOSTANDARD LVCMOS33 } [get_ports { jd[5] }];\n#set_property -dict { PACKAGE_PIN V17  IOSTANDARD LVCMOS33 } [get_ports { jd[6] }];\n#set_property -dict { PACKAGE_PIN V18  IOSTANDARD LVCMOS33 } [get_ports { jd[7] }];\n\n## Pmod JE (pines 1-4 y 7-10)\n#set_property -dict { PACKAGE_PIN V12  IOSTANDARD LVCMOS33 } [get_ports { je[0] }];\n#set_property -dict { PACKAGE_PIN W16  IOSTANDARD LVCMOS33 } [get_ports { je[1] }];\n#set_property -dict { PACKAGE_PIN J15  IOSTANDARD LVCMOS33 } [get_ports { je[2] }];\n#set_property -dict { PACKAGE_PIN H15  IOSTANDARD LVCMOS33 } [get_ports { je[3] }];\n#set_property -dict { PACKAGE_PIN V13  IOSTANDARD LVCMOS33 } [get_ports { je[4] }];\n#set_property -dict { PACKAGE_PIN U17  IOSTANDARD LVCMOS33 } [get_ports { je[5] }];\n#set_property -dict { PACKAGE_PIN T17  IOSTANDARD LVCMOS33 } [get_ports { je[6] }];\n#set_property -dict { PACKAGE_PIN Y17  IOSTANDARD LVCMOS33 } [get_ports { je[7] }];\n\n## HDMI TX (salida): únelo a las salidas TMDS del rgb2dvi\n#set_property -dict { PACKAGE_PIN H16 IOSTANDARD TMDS_33 } [get_ports { hdmi_tx_clk_p }];\n#set_property -dict { PACKAGE_PIN H17 IOSTANDARD TMDS_33 } [get_ports { hdmi_tx_clk_n }];\n#set_property -dict { PACKAGE_PIN D19 IOSTANDARD TMDS_33 } [get_ports { hdmi_tx_p[0] }];\n#set_property -dict { PACKAGE_PIN D20 IOSTANDARD TMDS_33 } [get_ports { hdmi_tx_n[0] }];\n#set_property -dict { PACKAGE_PIN C20 IOSTANDARD TMDS_33 } [get_ports { hdmi_tx_p[1] }];\n#set_property -dict { PACKAGE_PIN B20 IOSTANDARD TMDS_33 } [get_ports { hdmi_tx_n[1] }];\n#set_property -dict { PACKAGE_PIN B19 IOSTANDARD TMDS_33 } [get_ports { hdmi_tx_p[2] }];\n#set_property -dict { PACKAGE_PIN A20 IOSTANDARD TMDS_33 } [get_ports { hdmi_tx_n[2] }];\n#set_property -dict { PACKAGE_PIN E18 IOSTANDARD LVCMOS33 } [get_ports { hdmi_tx_hpd }];\n"
+  },
+  "axi_timer_0": {
+   "axi_timer.vhd": "-- axi_timer: AXI Timer, el IP del catálogo de Vivado. Generado por SiDiLab: no lo cambies.\n-- Dos temporizadores de 32 bits. Se usa desde C con xtmrctr.h; en Vivado, añade el IP AXI Timer en lugar de este fichero.\nlibrary ieee;\nuse ieee.std_logic_1164.all;\n\nentity axi_timer is\n  port (\n    capturetrig0  : in  std_logic;\n    capturetrig1  : in  std_logic;\n    freeze        : in  std_logic;\n    generateout0  : out std_logic;\n    generateout1  : out std_logic;\n    pwm0          : out std_logic;\n    interrupt     : out std_logic;\n    s_axi_aclk    : in  std_logic;\n    s_axi_aresetn : in  std_logic;\n    s_axi_awaddr  : in  std_logic_vector(4 downto 0);\n    s_axi_awvalid : in  std_logic;\n    s_axi_awready : out std_logic;\n    s_axi_wdata   : in  std_logic_vector(31 downto 0);\n    s_axi_wstrb   : in  std_logic_vector(3 downto 0);\n    s_axi_wvalid  : in  std_logic;\n    s_axi_wready  : out std_logic;\n    s_axi_bresp   : out std_logic_vector(1 downto 0);\n    s_axi_bvalid  : out std_logic;\n    s_axi_bready  : in  std_logic;\n    s_axi_araddr  : in  std_logic_vector(4 downto 0);\n    s_axi_arvalid : in  std_logic;\n    s_axi_arready : out std_logic;\n    s_axi_rdata   : out std_logic_vector(31 downto 0);\n    s_axi_rresp   : out std_logic_vector(1 downto 0);\n    s_axi_rvalid  : out std_logic;\n    s_axi_rready  : in  std_logic\n  );\nend entity;\n\narchitecture sidilab of axi_timer is\nbegin\n  temporizador : entity work.sidilab_axi_timer\n    generic map (ANCHO => 32, DOS => true, CAP0_ALTO => true, CAP1_ALTO => true, GEN0_ALTO => true, GEN1_ALTO => true)\n    port map (capturetrig0 => capturetrig0,\n              capturetrig1 => capturetrig1,\n              freeze => freeze,\n              generateout0 => generateout0,\n              generateout1 => generateout1,\n              pwm0 => pwm0,\n              interrupt => interrupt,\n              s_axi_aclk => s_axi_aclk,\n              s_axi_aresetn => s_axi_aresetn,\n              s_axi_awaddr => s_axi_awaddr(4 downto 0),\n              s_axi_awvalid => s_axi_awvalid,\n              s_axi_awready => s_axi_awready,\n              s_axi_wdata => s_axi_wdata,\n              s_axi_wstrb => s_axi_wstrb,\n              s_axi_wvalid => s_axi_wvalid,\n              s_axi_wready => s_axi_wready,\n              s_axi_bresp => s_axi_bresp,\n              s_axi_bvalid => s_axi_bvalid,\n              s_axi_bready => s_axi_bready,\n              s_axi_araddr => s_axi_araddr(4 downto 0),\n              s_axi_arvalid => s_axi_arvalid,\n              s_axi_arready => s_axi_arready,\n              s_axi_rdata => s_axi_rdata,\n              s_axi_rresp => s_axi_rresp,\n              s_axi_rvalid => s_axi_rvalid,\n              s_axi_rready => s_axi_rready);\nend architecture;\n"
+  },
+  "axi_timer_1": {}
+ },
+ "banco": {
+  "ad1": null,
+  "da2": null,
+  "g1": null,
+  "gm1": null,
+  "s1": null,
+  "m1": null,
+  "s2": null,
+  "m2": null,
+  "8ld": "JC.1"
+ },
+ "bdir": {
+  "8ld": true
+ },
+ "ins": {
+  "ms": 6,
+  "sw": 3,
+  "psw": 0,
+  "btn": [
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "propios": {
+  "axi_timer_0": {
+   "top": "axi_timer",
+   "ip": "axi_timer",
+   "axi": "S_AXI",
+   "registros": 8,
+   "puertos": [
+    [
+     "capturetrig0",
+     "in",
+     1
+    ],
+    [
+     "capturetrig1",
+     "in",
+     1
+    ],
+    [
+     "freeze",
+     "in",
+     1
+    ],
+    [
+     "generateout0",
+     "out",
+     1
+    ],
+    [
+     "generateout1",
+     "out",
+     1
+    ],
+    [
+     "pwm0",
+     "out",
+     1
+    ],
+    [
+     "interrupt",
+     "out",
+     1
+    ]
+   ],
+   "xtmrctr": true
+  },
+  "axi_timer_1": {
+   "top": "axi_timer",
+   "ip": "axi_timer",
+   "axi": "S_AXI",
+   "registros": 8,
+   "puertos": [
+    [
+     "capturetrig0",
+     "in",
+     1
+    ],
+    [
+     "capturetrig1",
+     "in",
+     1
+    ],
+    [
+     "freeze",
+     "in",
+     1
+    ],
+    [
+     "generateout0",
+     "out",
+     1
+    ],
+    [
+     "generateout1",
+     "out",
+     1
+    ],
+    [
+     "pwm0",
+     "out",
+     1
+    ],
+    [
+     "interrupt",
+     "out",
+     1
+    ]
+   ],
+   "xtmrctr": true
+  }
+ },
+ "pos": {
+  "axi_gpio": [
+   300,
+   40
+  ],
+  "axi_timer_0": [
+   300,
+   220
+  ],
+  "axi_timer_1": [
+   300,
+   480
+  ]
+ }
+}

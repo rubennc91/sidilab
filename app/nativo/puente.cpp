@@ -44,10 +44,17 @@ static FILE *fi=nullptr,*fx=nullptr; static uint64_t ilap[NILA>0?NILA:1];
 // Sesión continua: motor/sesion.py cambia interruptores y generador escribiendo vivo.txt entre tramos
 static struct timespec vt{}; static void vivo();
 static Dac121s101 da,db;
-struct Vigia { const char* n; double fmax; bool cs=1,ck=1; long ult=-1; int k=0; long tramas=0,cortas=0,rapidas=0; double fsclk=0;
-  void step(bool ncs,bool nck){ if(cs&&!ncs){k=0;ult=-1;tramas++;} if(!cs&&ck&&!nck){ k++; if(ult>=0){ double f=FCLK/(cyc-ult); if(f>fsclk) fsclk=f; if(f>fmax) rapidas++; } ult=cyc; } if(!cs&&ncs&&k<16) cortas++; cs=ncs; ck=nck; }
-  void informe(FILE* f){ fprintf(f,"PROTO,%s,%ld,%ld,%ld,%.0f\n",n,tramas,cortas,rapidas,fsclk);} };
-static Vigia v1{"AD1",20e6}, v2{"DA2",30e6};
+// Vigía de la trama SPI del AD1 y el DA2 (CS o SYNC a 0 y flancos de bajada de SCLK). Además de tramas, cortas y SCLK
+// demasiado rápido: «seguidas», tramas que empiezan antes de tmin desde la anterior (AD7476A: 1 MSPS como mucho);
+// «largas», tramas de más de 16 flancos; si CS sigue a 0 al terminar con más de 16 flancos (no sube entre tramas), y el
+// ciclo de la primera y la última trama, para la frecuencia de muestreo.
+struct Vigia { const char* n; double fmax,tmin; bool cs=1,ck=1; long ult=-1; int k=0; long tramas=0,cortas=0,rapidas=0,seguidas=0,largas=0; double fsclk=0; int64_t ini=-1,pri=-1;
+  void step(bool ncs,bool nck){ if(cs&&!ncs){k=0;ult=-1;tramas++; if(ini>=0&&tmin>0&&(cyc-ini)<tmin*FCLK*0.999) seguidas++; ini=cyc; if(pri<0) pri=cyc;}
+    if(!cs&&ck&&!nck){ k++; if(ult>=0){ double f=FCLK/(cyc-ult); if(f>fsclk) fsclk=f; if(f>fmax) rapidas++; } ult=cyc; }
+    if(!cs&&ncs){ if(k<16) cortas++; else if(k>16) largas++; } cs=ncs; ck=nck; }
+  void informe(FILE* f,long apagadas=0,int palabra=-1){ fprintf(f,"PROTO,%s,%ld,%ld,%ld,%.0f\nPROTOX,%s,%ld,%ld,%d,%lld,%lld,%ld,%d\n",n,tramas,cortas,rapidas,fsclk,
+    n,seguidas,largas,(int)(!cs&&k>16),(long long)pri,(long long)ini,apagadas,palabra);} };
+static Vigia v1{"AD1",20e6,1e-6}, v2{"DA2",30e6,0};
 // CLS: bytes recibidos, bytes cortados por SS y SCK más rápido de lo que admite (625 kHz, margen prudente)
 static Cls cl; static FILE* fc=nullptr; static long cl_ult=-1,cl_rap=0; static double cl_f=0; static bool cl_ck=0; static const double CLS_FMAX=625e3;   // margen prudente: el ATmega48 admite hasta fosc/4 como esclavo, pero el firmware no está documentado
 // OLED: la imagen se escribe en oled.csv como mucho cada 0,2 ms (una pantalla entera son 512 bytes)
@@ -231,7 +238,7 @@ static void ev(){ t->eval();
     static double pa=-1,pb=-1; if(da.v!=pa||db.v!=pb){ pa=da.v; pb=db.v; fprintf(fa,"%lu,%.5f,%.5f\n",(unsigned long)cyc,pa,pb); }
     for(int k=0;k<NILA;k++){ uint64_t v=ILA_V(t,k); if(v!=ilap[k]||cyc==1){ ilap[k]=v; fprintf(fi,"%lu,%d,%llx\n",(unsigned long)cyc,k,(unsigned long long)v); } }
     if((cyc&255)==0){ fflush(fpm); fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); if(fo) fflush(fo); if(fm) fflush(fm); if(fled) fflush(fled); if(f7) fflush(f7); if(fu) fflush(fu); if(fau) fflush(fau); }
-    if(cyc%2500==0){ vivo(); rewind(fl); v1.informe(fl); v2.informe(fl); cls_informe(fl); oled_informe(fl); hb5_informe(fl); uart_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); } }
+    if(cyc%2500==0){ vivo(); rewind(fl); v1.informe(fl); v2.informe(fl,da.apagadas+db.apagadas,da.palabra>=0?da.palabra:db.palabra); cls_informe(fl); oled_informe(fl); hb5_informe(fl); uart_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); } }
 #ifndef SOLO
   if(ag) ag->handleInterrupts();
 #endif
@@ -241,12 +248,13 @@ struct Maestro : AxiLite {
   Bus* busca(uint64_t& a){ for(int i=0;i<nbus;i++) if((a&~0xFFFFull)==mapa[i].base){ a&=0xFFFF; return &mapa[i]; } return nullptr; }
   void espera(uint8_t* s,const char* m){ int n=0; while(!*s){ tick(true,1); if(++n>2000) throw m; } }
   void write(int w,uint64_t a,uint64_t v) override { uint64_t a0=a; Bus* b=busca(a); if(!b) throw "SIN_IP";
-    *b->wstrb=(1<<w)-1; *b->awaddr=a; *b->wdata=(uint32_t)v; *b->awvalid=1; *b->wvalid=1; int n=0;
-    while(!(*b->awready&&*b->wready)){ tick(true,1); if(++n>2000) throw "AXI_ESCRITURA"; }
-    tick(true,1); *b->awvalid=0; *b->wvalid=0; *b->wstrb=0; *b->bready=1; espera(b->bvalid,"AXI_ESCRITURA"); tick(true,1); *b->bready=0;
+    *b->wstrb=(1<<w)-1; *b->awaddr=a; *b->wdata=(uint32_t)v; *b->awvalid=1; *b->wvalid=1; t->eval(); int n=0;
+    // eval: el ready puede depender de valid sin registrar. Dirección y dato se pueden aceptar en ciclos distintos.
+    while(*b->awvalid||*b->wvalid){ bool aw=*b->awvalid&&*b->awready,wd=*b->wvalid&&*b->wready; tick(true,1); if(aw) *b->awvalid=0; if(wd) *b->wvalid=0; if(++n>2000) throw "AXI_ESCRITURA"; }
+    *b->wstrb=0; *b->bready=1; t->eval(); espera(b->bvalid,"AXI_ESCRITURA"); tick(true,1); *b->bready=0;
     fprintf(fx,"%lu,W,%llx,%llx\n",(unsigned long)cyc,(unsigned long long)a0,(unsigned long long)(uint32_t)v); }
   uint64_t read(int,uint64_t a) override { uint64_t a0=a; Bus* b=busca(a); if(!b) throw "SIN_IP";
-    *b->araddr=a; *b->arvalid=1; espera(b->arready,"AXI_LECTURA"); tick(true,1); *b->arvalid=0; *b->rready=1;
+    *b->araddr=a; *b->arvalid=1; t->eval(); espera(b->arready,"AXI_LECTURA"); tick(true,1); *b->arvalid=0; *b->rready=1; t->eval();
     espera(b->rvalid,"AXI_LECTURA"); uint64_t r=*b->rdata; tick(true,1); *b->rready=0;
     fprintf(fx,"%lu,R,%llx,%llx\n",(unsigned long)cyc,(unsigned long long)a0,(unsigned long long)(uint32_t)r); return r; } };
 #endif
@@ -292,7 +300,7 @@ RenodeAgent* Init(){ arranca();
 #endif
 #ifdef SOLO
 // Órdenes por la entrada estándar: «run <ciclos> <fichero>» avanza y escribe en el fichero el tiempo simulado (como la marca de Renode); «quit» termina.
-static void vuelca(){ if(ol_pend) oled_escribe(); if(hay_seg) seg7_escribe(true); if(fled) fflush(fled); if(f7) fflush(f7); if(fu) fflush(fu); if(fo) fflush(fo); if(fm) fflush(fm); fflush(fpm); fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); rewind(fl); v1.informe(fl); v2.informe(fl); cls_informe(fl); oled_informe(fl); hb5_informe(fl); uart_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); }
+static void vuelca(){ if(ol_pend) oled_escribe(); if(hay_seg) seg7_escribe(true); if(fled) fflush(fled); if(f7) fflush(f7); if(fu) fflush(fu); if(fo) fflush(fo); if(fm) fflush(fm); fflush(fpm); fflush(fd); fflush(fa); fflush(fi); fflush(fx); if(fc) fflush(fc); rewind(fl); v1.informe(fl); v2.informe(fl,da.apagadas+db.apagadas,da.palabra>=0?da.palabra:db.palabra); cls_informe(fl); oled_informe(fl); hb5_informe(fl); uart_informe(fl); fprintf(fl,"CICLOS,%lu\n",(unsigned long)cyc); fflush(fl); }
 static void ciclo(){ t->zl_clk=1; ev(); t->zl_clk=0; ev(); }
 int main(){ arranca();
   t->zl_rst_n=0; ciclo(); ciclo(); t->zl_rst_n=1; ciclo();      // como AxiLite::reset de Renode

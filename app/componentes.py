@@ -378,12 +378,97 @@ def faltan(fuentes):
     return [(f, nom) for k, (f, nom, _) in componentes_declarados(sin_bancos(fuentes)).items() if k not in ents and not SUSTITUIBLES.match(nom)]
 
 
+def envoltorio_timer(ent, ancho=32, dos=True, alto=(True,) * 4, dir_=5):
+    """VHDL de un AXI Timer: una entidad con los puertos del IP de Vivado sobre sidilab_axi_timer."""
+    v = lambda w: f"std_logic_vector({w - 1} downto 0)"
+    axi = [("aclk", "in", 1), ("aresetn", "in", 1), ("awaddr", "in", dir_), ("awvalid", "in", 1), ("awready", "out", 1), ("wdata", "in", 32), ("wstrb", "in", 4), ("wvalid", "in", 1),
+           ("wready", "out", 1), ("bresp", "out", 2), ("bvalid", "out", 1), ("bready", "in", 1), ("araddr", "in", dir_), ("arvalid", "in", 1), ("arready", "out", 1),
+           ("rdata", "out", 32), ("rresp", "out", 2), ("rvalid", "out", 1), ("rready", "in", 1)]
+    pu = [f"    {n:<13} : {d:<3} std_logic" for n, d in (("capturetrig0", "in"), ("capturetrig1", "in"), ("freeze", "in"), ("generateout0", "out"), ("generateout1", "out"), ("pwm0", "out"), ("interrupt", "out"))]
+    pu += [f"    s_axi_{n:<7} : {d:<3} {'std_logic' if w == 1 else v(w)}" for n, d, w in axi]
+    une = [f"{n} => {n}" for n in ("capturetrig0", "capturetrig1", "freeze", "generateout0", "generateout1", "pwm0", "interrupt")]
+    une += [f"s_axi_{n} => s_axi_{n}" + ("(4 downto 0)" if n in ("awaddr", "araddr") else "") for n, _, _ in axi]
+    gen = ", ".join([f"ANCHO => {ancho}", f"DOS => {str(bool(dos)).lower()}"] + [f"{n}_ALTO => {str(bool(x)).lower()}" for n, x in zip(("CAP0", "CAP1", "GEN0", "GEN1"), alto)])
+    nl = ";\n"
+    return f"""-- {ent}: AXI Timer, el IP del catálogo de Vivado. Generado por SiDiLab: no lo cambies.
+-- {'Dos temporizadores' if dos else 'Un temporizador'} de {ancho} bits. Se usa desde C con xtmrctr.h; en Vivado, añade el IP AXI Timer en lugar de este fichero.
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity {ent} is
+  port (
+{nl.join(pu)}
+  );
+end entity;
+
+architecture sidilab of {ent} is
+begin
+  temporizador : entity work.sidilab_axi_timer
+    generic map ({gen})
+    port map ({(","+chr(10)+"              ").join(une)});
+end architecture;
+"""
+
+
+def abs_entero(t):
+    """GHDL no sintetiza el abs() de integer y Vivado sí: se añade a cada arquitectura que usa abs una función con ese operador.
+    Va en la misma línea que «architecture», para no mover las líneas de los errores."""
+    if not re.search(r"\babs\b", _limpia(t), re.I) or re.search(r'function\s+"abs"', t, re.I):
+        return t
+    limpio, r, p = re.sub(r"--[^\n]*", lambda m: " " * len(m[0]), t), [], 0
+    for m in re.finditer(r"\barchitecture\s+\w+\s+of\s+\w+\s+is\b", limpio, re.I):
+        r += [t[p:m.end()], ' function "abs"(sidilab_x : integer) return integer is begin if sidilab_x < 0 then return -sidilab_x; end if; return sidilab_x; end function;']
+        p = m.end()
+    return "".join(r) + t[p:]
+
+
+def _unidades(t):
+    """Entidades y paquetes que se declaran en un fichero."""
+    return re.findall(r"\b(entity|package)\s+(?!body\b)(\w+)\s+is\b", _limpia(t), re.I)
+
+
+def renombra(fs, usados):
+    """Cambia en los ficheros de un componente los nombres de fichero, entidad y paquete que ya usa otro componente.
+    En Vivado cada IP se compila en su biblioteca y pueden repetirse; en SiDiLab todo va a work.
+    usados: nombres en minúsculas (de fichero y de unidad), que se amplía. Devuelve (ficheros, {antiguo: nuevo})."""
+    cambia, palabras = {}, {x.lower() for t in fs.values() for x in re.findall(r"\w+", t)}    # una etiqueta o señal puede llamarse ya X_2
+    def libre(n, resto=""):
+        k = 2
+        while f"{n}_{k}{resto}".lower() in usados or f"{n}_{k}".lower() in palabras:
+            k += 1
+        return f"{n}_{k}{resto}"
+    unid = {}
+    for t in fs.values():
+        for q, n in _unidades(t):
+            unid.setdefault(n.lower(), (q.lower(), n))
+    for k, (q, n) in unid.items():
+        if k in usados:
+            v = cambia[n] = libre(n); N = re.escape(n)
+            pats = [r"\b()" + N + r"\b"] if q == "package" else [
+                r"(\bentity\s+)" + N + r"(?=\s+is\b)", r"(\bend\s+entity\s+)" + N + r"\b", r"(\bof\s+)" + N + r"(?=\s+is\b)", r"(\bwork\s*\.\s*)" + N + r"\b",
+                r"(\bcomponent\s+)" + N + r"\b", r"(:\s*)" + N + r"(?=\s+(?:generic|port)\s+map\b)"]
+            for f, t in fs.items():
+                if q == "entity":    # «end X;» solo si cierra la entidad: una arquitectura puede llamarse igual
+                    t = re.sub(r"(\bentity\s+" + N + r"\s+is\b(?:(?!\bend\b).)*\bend\s+)" + N + r"\b", lambda m: m[1] + v, t, flags=re.I | re.S)
+                for pat in pats:
+                    t = re.sub(pat, lambda m: m[1] + v, t, flags=re.I)
+                fs = {**fs, f: t}
+    r = {}
+    for f, t in fs.items():
+        if f.lower() in usados:
+            b, e = f.rsplit(".", 1); cambia[f] = f = libre(b, "." + e)
+        r[f] = t
+    usados |= {f.lower() for f in r} | {n.lower() for t in r.values() for _, n in _unidades(t)}
+    return r, cambia
+
+
 def driver(ip, interfaz_nombre, registros):
-    """Driver como el que genera Vivado 2019.2 para un IP AXI4-Lite propio: {fichero: texto}."""
+    """Driver como el que genera Vivado 2019.2 para un IP AXI4-Lite propio: {fichero: texto}.
+    Vivado escribe el nombre del IP en mayúsculas en las macros y en SelfTest (comprobado en 19 proyectos reales)."""
     I, S = ip.upper(), interfaz_nombre.upper()
     h = [f"#ifndef {I}_H", f"#define {I}_H", "", "/****************** Include Files ********************/",
          '#include "xil_types.h"', '#include "xstatus.h"', '#include "xil_io.h"', ""]
-    h += [f"#define {ip}_{S}_SLV_REG{n}_OFFSET {4 * n}" for n in range(registros)]
+    h += [f"#define {I}_{S}_SLV_REG{n}_OFFSET {4 * n}" for n in range(registros)]
     h += ["", "/**************************** Type Definitions *****************************/",
           "/**", f" * Write a value to a {ip} register. A 32 bit write is performed.",
           " * If the component is implemented in a smaller width, only the least",
@@ -391,21 +476,24 @@ def driver(ip, interfaz_nombre, registros):
           f" * @param   BaseAddress is the base address of the {ip}device.",
           " * @param   RegOffset is the register offset from the base to write to.",
           " * @param   Data is the data written to the register.", " *", " * @return  None.", " */",
-          f"#define {ip}_mWriteReg(BaseAddress, RegOffset, Data) \\", "  \tXil_Out32((BaseAddress) + (RegOffset), (u32)(Data))", "",
+          f"#define {I}_mWriteReg(BaseAddress, RegOffset, Data) \\", "  \tXil_Out32((BaseAddress) + (RegOffset), (u32)(Data))", "",
           "/**", f" * Read a value from a {ip} register. A 32 bit read is performed.", " *",
           f" * @param   BaseAddress is the base address of the {ip} device.",
           " * @param   RegOffset is the register offset from the base to write to.", " *",
           " * @return  Data is the data from the register.", " */",
-          f"#define {ip}_mReadReg(BaseAddress, RegOffset) \\", "    Xil_In32((BaseAddress) + (RegOffset))", "",
+          f"#define {I}_mReadReg(BaseAddress, RegOffset) \\", "    Xil_In32((BaseAddress) + (RegOffset))", "",
+          *(["/* Los mismos nombres sin pasar a mayúsculas, como los escribía SiDiLab hasta la V1.364. En Vitis no existen. */",
+             *(f"#define {ip}_{S}_SLV_REG{n}_OFFSET {I}_{S}_SLV_REG{n}_OFFSET" for n in range(registros)),
+             *(f"#define {ip}_{x} {I}_{x}" for x in ("mWriteReg", "mReadReg", "Reg_SelfTest")), ""] if ip != I else []),
           "/************************** Function Prototypes ****************************/",
-          f"XStatus {ip}_Reg_SelfTest(void * baseaddr_p);", "", f"#endif // {I}_H", ""]
+          f"XStatus {I}_Reg_SelfTest(void * baseaddr_p);", "", f"#endif // {I}_H", ""]
     c = [f'#include "{ip}.h"', '#include "xil_printf.h"', "",
          "/* Prueba de registros como la del driver de Vivado: escribe y vuelve a leer cada registro. */",
-         f"XStatus {ip}_Reg_SelfTest(void * baseaddr_p)", "{", "\tu32 baseaddr = (u32) baseaddr_p;", "\tint i;", "",
+         f"XStatus {I}_Reg_SelfTest(void * baseaddr_p)", "{", "\tu32 baseaddr = (u32) baseaddr_p;", "\tint i;", "",
          '\txil_printf("******************************\\n\\r");', f'\txil_printf("* User Peripheral Self Test\\n\\r");',
          '\txil_printf("******************************\\n\\n\\r");', '\txil_printf("User logic slave module test...\\n\\r");', "",
-         f"\tfor (i = 0; i < {registros * 4}; i += 4) {{", f"\t\t{ip}_mWriteReg(baseaddr, i, i + 1);", "\t}",
-         f"\tfor (i = 0; i < {registros * 4}; i += 4) {{", f"\t\tif ({ip}_mReadReg(baseaddr, i) != (u32)(i + 1)) {{",
+         f"\tfor (i = 0; i < {registros * 4}; i += 4) {{", f"\t\t{I}_mWriteReg(baseaddr, i, i + 1);", "\t}",
+         f"\tfor (i = 0; i < {registros * 4}; i += 4) {{", f"\t\tif ({I}_mReadReg(baseaddr, i) != (u32)(i + 1)) {{",
          '\t\t\txil_printf("   - slave register %d write/read failed\\n\\r", i / 4);', "\t\t\treturn XST_FAILURE;", "\t\t}", "\t}",
          '\txil_printf("   - slave register write/read passed\\n\\n\\r");', "", "\treturn XST_SUCCESS;", "}", ""]
     return {f"{ip}.h": "\n".join(h), f"{ip}.c": f'\n\n/***************************** Include Files *******************************/\n#include "{ip}.h"\n\n'

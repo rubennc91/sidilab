@@ -18,7 +18,7 @@ Una guía explica un componente (un Pmod, el GPIO, las interrupciones…) y lo u
 Los itinerarios:
 
 - **Solo hardware** (H1-H15): proyecto solo de PL, sin procesador; el alumno escribe el VHDL y completa `zybo.xdc`.
-- **Solo software** (S1-S11): el procesador y un AXI GPIO cerrado (8 salidas y 8 entradas) ya unidos, con `zybo.xdc` completo; el alumno solo escribe C.
+- **Solo software** (S1-S12): el procesador y un AXI GPIO cerrado (8 salidas y 8 entradas) ya unidos, con `zybo.xdc` completo; el alumno solo escribe C. S12 añade dos AXI Timer.
 - **Periféricos de la Nexys** (N1-N10, `itinerario: nexys`): en la Nexys 4 y la Nexys 4 DDR. N1-N8, proyecto solo de PL con lo que lleva la placa (display de 8 dígitos, UART, PS/2, VGA, acelerómetro, temperatura y audio); el alumno escribe el VHDL y completa el XDC de su placa. N9 y N10, con el procesador RISC-V NEORV32 (bloque `neorv32`): el C en el procesador y, en N10, un periférico Wishbone propio unido a XBUS; el XDC viene preparado. Las genera `partidas.py` (tabla `NX`; las del procesador, con `rv()`).
 - **Mixto** (M1-M10): un periférico propio con la plantilla AXI de Vivado y su programa en C.
 

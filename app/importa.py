@@ -5,7 +5,7 @@ los puertos externos (PLAN, secciones 2 y 3):
   - processing_system7: el procesador de SiDiLab, con la frecuencia de FCLK_CLK0.
   - axi_interconnect, smartconnect, proc_sys_reset, xlconcat y xlconstant: se resuelven y desaparecen.
   - IP propias y module references: componentes propios con su VHDL, su nombre de instancia y su dirección.
-  - axi_gpio: un envoltorio generado que instancia el sustituto sidilab_axi_gpio con la misma configuración.
+  - axi_gpio y axi_timer: un envoltorio generado que instancia el sustituto (sidilab_axi_gpio o sidilab_axi_timer) con la misma configuración.
   - ILA, VIO y System ILA: se quitan. El resto de IP de Xilinx: error con el nombre del bloque.
 Sin block design: proyecto solo de PL con la entidad superior del proyecto.
 
@@ -14,6 +14,7 @@ Los ficheros son código no confiable: no se escribe nada en disco y se limitan 
 import base64
 import io
 import re
+import unicodedata
 import zipfile
 import xml.etree.ElementTree as ET
 
@@ -21,6 +22,7 @@ import componentes as CO
 import motor as M
 
 MAX_TOTAL = 30_000_000       # bytes descomprimidos
+MAX_XSA = 150_000_000        # un XSA con bitstream y flash; de él solo se usa el .hwh
 MAX_FICHEROS = 400
 EXT_VALIDAS = (".xsa", ".hdf", ".hwh", ".vhd", ".vhdl", ".v", ".sv", ".xdc", ".c", ".h", ".txt")
 PASAN = {"axi_interconnect", "smartconnect", "proc_sys_reset", "xlconcat", "xlconstant", "axi_crossbar", "axi_protocol_converter"}
@@ -40,6 +42,19 @@ def _ruta(n):
     return "/".join(p)
 
 
+def _solo_hwh(n, b):
+    """El XSA (o HDF) sin nada más que sus .hwh."""
+    try:
+        z, o = zipfile.ZipFile(io.BytesIO(b)), io.BytesIO()
+        with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as s:
+            for i in z.infolist():
+                if i.filename.lower().endswith(".hwh") and i.file_size < 20_000_000:
+                    s.writestr(i.filename, z.read(i))
+        return o.getvalue()
+    except zipfile.BadZipFile:
+        raise Error(f"{n}: no es un XSA válido")
+
+
 def lee(ficheros):
     """{ruta: bytes} de lo subido, con los .zip abiertos (un nivel). Los XSA y HDF se quedan enteros."""
     r, total = {}, 0
@@ -49,6 +64,8 @@ def lee(ficheros):
         n = _ruta(n)
         if not n or not n.lower().endswith(EXT_VALIDAS):
             return
+        if n.lower().endswith((".xsa", ".hdf")):   # puede llevar dentro el bitstream y la memoria flash (decenas de MB): solo interesa el .hwh
+            b = _solo_hwh(n, b)
         total += len(b)
         if total > MAX_TOTAL or len(r) >= MAX_FICHEROS:
             raise Error("El proyecto es demasiado grande para importarlo (más de 30 MB o 400 ficheros). Sube solo lo que deja exportar_sidilab.tcl.")
@@ -66,7 +83,7 @@ def lee(ficheros):
                 for i in z.infolist():
                     if i.is_dir():
                         continue
-                    if i.file_size > MAX_TOTAL:
+                    if i.file_size > (MAX_XSA if i.filename.lower().endswith((".xsa", ".hdf")) else MAX_TOTAL):
                         raise Error(f"{i.filename}: demasiado grande")
                     mete(i.filename, z.read(i))
             except zipfile.BadZipFile:
@@ -130,6 +147,14 @@ def _par_int(par, n, defecto=0):
         return defecto
 
 
+CERRADAS = ("axi_gpio", "axi_timer")      # IP de Xilinx con sustituto en SiDiLab: su VHDL es un envoltorio generado
+
+
+def _par_bit(par, n):
+    """Parámetro std_logic de una IP ('1', 1, "1"...); por defecto, a nivel alto."""
+    return "0" not in re.sub(r"^0[xb]", "", str(par.get(n, "1")))
+
+
 def envoltorio_gpio(inst, m):
     """VHDL de un AXI GPIO del block design: una entidad con sus puertos y genéricos sobre sidilab_axi_gpio."""
     par, P = m["par"], m["puertos"]
@@ -150,7 +175,7 @@ def envoltorio_gpio(inst, m):
             cuerpo.append(f"  e{c}({w - 1} downto 0) <= {n}_i;")
         elif x["modo"] == 2:
             pu.append(f"    {n}_o : out {v};")
-            cuerpo.append(f"  {n}_o <= s{c}({w - 1} downto 0);")
+            cuerpo += [f"  {n}_o <= s{c}({w - 1} downto 0);", f"  e{c}({w - 1} downto 0) <= (others => '0');"]
         else:          # entradas y salidas según GPIO_TRI: el puerto inout del envoltorio de Vivado (IOBUF)
             pu.append(f"    {n} : inout {v};")
             cuerpo += [f"  e{c}({w - 1} downto 0) <= {n};",
@@ -258,17 +283,23 @@ def _importa(q):
         vhd = {n: texto(b) for n, b in fs.items() if n.lower().endswith((".vhd", ".vhdl"))}
         ver = [n for n in fs if n.lower().endswith((".v", ".sv")) and not re.search(r"_wrapper\.s?v$", n, re.I)]
         xdcs = [(n.rsplit("/", 1)[-1], texto(b)) for n, b in fs.items() if n.lower().endswith(".xdc")]
-        cs = {}
+        cs, renombrados = {}, {}
         for n, b in fs.items():
             if n.lower().endswith((".c", ".h")) and not n.lower().startswith(("ip/", "hdl/")):
                 b_ = n.rsplit("/", 1)[-1]
-                if b_.lower() in ("xparameters.h", "xparameters_ps.h", "xgpio_g.c", "xgpio_sinit.c") or re.match(r"ps7_init", b_, re.I):
+                if b_.lower() in ("xparameters.h", "xparameters_ps.h", "xgpio_g.c", "xgpio_sinit.c", "xtmrctr_g.c", "xtmrctr_sinit.c") or re.match(r"ps7_init", b_, re.I):
                     continue
-                if not re.fullmatch(r"[A-Za-z]\w{0,60}\.(c|h)", b_):
-                    di("aviso", f"{b_}: SiDiLab solo admite nombres de fichero con letras, números y _; cámbiale el nombre y súbelo en Código."); continue
+                if not re.fullmatch(r"[A-Za-z]\w{0,60}\.(c|h)", b_, re.A):
+                    base_, e_ = b_.rsplit(".", 1)
+                    base_ = re.sub(r"\W+", "_", unicodedata.normalize("NFKD", base_).encode("ascii", "ignore").decode()).strip("_")[:50]
+                    nuevo = f"{base_ if base_[:1].isalpha() else 'f_' + base_}.{e_.lower()}"
+                    di("aviso", f"{b_}: SiDiLab solo admite nombres de fichero con letras, números y _; lo llamo {nuevo}.")
+                    renombrados[b_] = nuevo; b_ = nuevo
                 if b_ in cs:
                     di("aviso", f"Hay dos ficheros {b_}; uso el de {n}.");
                 cs[b_] = texto(b)
+        for a, nuevo in renombrados.items():
+            cs = {n: re.sub(r'(#\s*include\s*")(?:[^"]*/)?' + re.escape(a) + '"', lambda m: f'{m[1]}{nuevo}"', t) for n, t in cs.items()}
         if ver:
             di("aviso", f"SiDiLab simula VHDL: {', '.join(x.rsplit('/', 1)[-1] for x in ver[:4])}{'…' if len(ver) > 4 else ''} (Verilog) no se importa.")
         hwh = _hwh(fs)
@@ -295,9 +326,33 @@ def _vhdl_de(fuentes):
     return r
 
 
-def _componente(fs, nombres, tipo):
-    """Entidad superior de unos VHDL cuyos puertos son los del bloque (nombres), y su interfaz para el diagrama."""
+def _sueltos_de(vhd, tipo):
+    """VHDL de una IP cuando no se ha exportado con exportar_sidilab.tcl: todos los ficheros sueltos y, si un nombre se repite en
+    varias carpetas, el que está más cerca de la entidad de la IP (<tipo> o <tipo>_v1_0)."""
+    sueltos = {n: t for n, t in vhd.items() if not re.match(r"ip/[^/]+/", n, re.I)}
+    ancla = next((n for n, t in sueltos.items() if re.search(r"\bentity\s+" + re.escape(tipo) + r"(_v\d+_\d+)?\s+is\b", t, re.I)), "").split("/")[:-1]
+    def cerca(n):
+        k = 0
+        for a, b in zip(ancla, n.split("/")[:-1]):
+            if a != b:
+                break
+            k += 1
+        return k
+    r, vistas = {}, set()
+    for n in sorted(sueltos, key=lambda n: -cerca(n)):       # del más cercano al más lejano: ni ficheros ni entidades repetidos
+        b, u = n.rsplit("/", 1)[-1], {x.lower() for _, x in CO._unidades(sueltos[n])}
+        if b.lower() in {x.lower() for x in r} or u & vistas:
+            continue
+        r[b] = sueltos[n]; vistas |= u
+    return r
+
+
+def _componente(fs, nombres, tipo, ip=None):
+    """Entidad superior de unos VHDL cuyos puertos son los del bloque (nombres), y su interfaz para el diagrama.
+    Con ip (tipo de la IP en Vivado) tiene que tener todos los puertos del bloque: otra entidad del proyecto no vale."""
+    suya = lambda t: bool(ip and re.fullmatch(re.escape(ip) + r"(_v\d+_\d+)?", t, re.I))
     sup = [e["nombre"] for e in CO.superiores(fs)]
+    sup += [e["nombre"] for e in CO.entidades(fs).values() if suya(e["nombre"]) and e["nombre"] not in sup]
     if not sup:
         raise Error(f"{tipo}: no encuentro ninguna entidad en su VHDL")
     nl = {x.lower() for x in nombres}
@@ -310,8 +365,12 @@ def _componente(fs, nombres, tipo):
         if not nl:
             return c
         cubre = len(nl & {x[0].lower() for x in c["puertos"]} | (nl & {n.lower() for n in nombres if c["axi"] and n.lower().startswith(c["axi"].lower() + "_")}))
-        if mejor is None or cubre > mejor[0]:
-            mejor = (cubre, c)
+        nota = (cubre, suya(t), -len(c["puertos"]))
+        if mejor is None or nota > mejor[0]:
+            mejor = (nota, c)
+    if ip and nl and (not mejor or mejor[0][0] < len(nl)) and not any(suya(t) for t in sup):
+        raise Error(f"{tipo}: falta el VHDL de la IP {ip}. Entre los ficheros no hay ninguna entidad {ip} o {ip}_v1_0 con sus puertos. "
+                    "Exporta el proyecto con exportar_sidilab.tcl, que lo incluye, o sube la carpeta hdl de la IP.")
     if not mejor:
         i = M.interfaz(fs, sup[0])
         e = i["componentes"][0].get("error") if i.get("ok") and i["componentes"] else i.get("error")
@@ -335,7 +394,7 @@ def _con_block_design(hwh, vhd, xdcs, cs, info, di):
             di("aviso", f"El block design usa FCLK_CLK{k}: SiDiLab solo tiene FCLK_CLK0 ({fclk:g} MHz) y lo que va a FCLK_CLK{k} queda sin reloj.")
     dirs = {i: b for i, (b, _) in P["mem"].items()}
     grupos = _vhdl_de(vhd)
-    propios, fuentes, bloques, gpio_map = {}, {}, ["ps7"], {}
+    propios, fuentes, bloques, gpio_map, nombres = {}, {}, ["ps7"], {}, set()
     for inst, m in mods.items():
         t, vl = m["tipo"], m["vlnv"].split(":")
         if inst == ps or t in PASAN:
@@ -348,18 +407,28 @@ def _con_block_design(hwh, vhd, xdcs, cs, info, di):
             txt, xg, mapa = envoltorio_gpio(inst, m)
             fs = {f"{inst}.vhd": txt}
             gpio_map[inst] = mapa
+        elif t == "axi_timer":
+            par = m["par"]
+            aw = _ancho(m["puertos"]["s_axi_awaddr"]) if "s_axi_awaddr" in m["puertos"] else 5
+            fs = {f"{inst}.vhd": CO.envoltorio_timer(inst, _par_int(par, "C_COUNT_WIDTH", 32), not _par_int(par, "C_ONE_TIMER_ONLY"),
+                                                     [_par_bit(par, n) for n in ("C_TRIG0_ASSERT", "C_TRIG1_ASSERT", "C_GEN0_ASSERT", "C_GEN1_ASSERT")], aw)}
+            xg = None
         elif vl[:2] == ["xilinx.com", "ip"]:      # las IP que empaqueta el alumno pueden ser xilinx.com:user:...
             raise Error(f"{inst}: la IP de Xilinx {t} no se puede simular en SiDiLab. Quítala del block design o cámbiala por VHDL tuyo.")
         else:
-            fs = grupos.get(f"ip/{t}") or grupos.get("") or {}
+            fs = grupos.get(f"ip/{t}") or _sueltos_de(vhd, t)
             if not fs:
                 raise Error(f"{inst}: no encuentro el VHDL de la IP {t}. Exporta con exportar_sidilab.tcl o sube sus ficheros .vhd.")
             xg = None
-        c = _componente(fs, list(m["puertos"]), inst)
-        usados = set(fs) if t == "axi_gpio" else set(c["ficheros"])
+        c = _componente(fs, list(m["puertos"]), inst, None if t in CERRADAS else t)
+        usados = set(fs) if t in CERRADAS else set(c["ficheros"])
+        fs, otro = CO.renombra({n: fs[n] for n in sorted(usados)}, nombres)
+        if otro:
+            c = {**c, "top": next((v for a, v in otro.items() if a.lower() == c["top"].lower()), c["top"])}
+            di("info", f"{inst}: otra IP ya tiene ficheros o entidades con el mismo nombre; en SiDiLab se llaman " + ", ".join(f"{a} → {v}" for a, v in list(otro.items())[:6]) + ("…" if len(otro) > 6 else "") + ".")
         propios[inst] = dict(top=c["top"], ip=c["ip"], axi=c["axi"], wb=c["wb"], registros=c["registros"], puertos=c["puertos"],
-                             **({"base": dirs[inst]} if inst in dirs else {}), **({"xgpio": xg} if xg else {}))
-        fuentes[inst] = {n: fs[n] for n in sorted(usados)}
+                             **({"base": dirs[inst]} if inst in dirs else {}), **({"xgpio": xg} if xg else {}), **({"xtmrctr": True} if t == "axi_timer" else {}))
+        fuentes[inst] = fs
         bloques.append(inst)
         if inst in dirs and not M.BASE_AXI <= dirs[inst] < M.BASE_AXI + 0x400000:
             propios[inst].pop("base")
