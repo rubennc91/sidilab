@@ -310,7 +310,7 @@ class Sesion:
         g = p["gen"]
         self._p = p
         tmp = self.d / f"vivo.{threading.get_ident()}.tmp"
-        tmp.write_text(" ".join(map(str, [p["sw"], 0, 0, 0, 0, *g[0], *g[1], p["psw"], p["enc"]["sw"], getattr(self, "mascara", 0), *p["sens"], (p["mic"] - 1) if p["mic"] and p["salida"][p["mic"] - 1] else -1])))
+        tmp.write_text(" ".join(map(str, [p["sw"], 0, 0, 0, 0, *g[0], *g[1], p["psw"], p["enc"]["sw"], getattr(self, "mascara", 0), *p["sens"], (p["mic"] - 1) if p["mic"] and p["salida"][p["mic"] - 1] else -1, getattr(self, "giro", 0)])))
         os.replace(tmp, self.d / "vivo.txt")
 
     def _tramo(self, p, ms):
@@ -471,7 +471,7 @@ class Sesion:
         lm = self.pend.pop("m", []) + self._nuevas("motor.csv")
         self.pend["m"] = [l for l in lm if l.split(",")[0].isdigit() and int(l.split(",")[0]) >= c1]
         res["trazas"]["motor"], self.prev_m = M.motor_trazas(lm, c0, c1, getattr(self, "prev_m", None))
-        for f, k, n in (("leds.csv", "leds", 1), ("seg7.csv", "seg7", 8)):     # LEDs y display de la placa (Nexys)
+        for f, k, n in (("leds.csv", "leds", 1), ("seg7.csv", "seg7", 8), ("pmods.csv", "pmods", 1)):     # LEDs y display de la placa (Nexys); salidas de los Pmod SWT, BTN y ENC
             ll = self.pend.pop(k, []) + self._nuevas(f)
             self.pend[k] = [l for l in ll if l.split(",")[0].isdigit() and int(l.split(",")[0]) >= c1]
             self.prev_pl = getattr(self, "prev_pl", {})
@@ -595,13 +595,18 @@ def avanza(proyecto):
 
 
 def pulsa(q):
-    """Botones sujetos en vivo durante «Continuo»: no espera al tramo en curso (el puente lee vivo.txt cada 2500 ciclos)."""
+    """Botones sujetos y giros del ENC en vivo durante «Continuo»: no espera al tramo en curso (el puente lee vivo.txt cada
+    2500 ciclos). «giro»: detenciones que se suman a las ya giradas (negativo: antihorario); el puente da una cada 0,2 ms."""
     m = q.get("mascara") if isinstance(q, dict) else None
     if not isinstance(m, int) or isinstance(m, bool) or not 0 <= m < 1 << 29:
         raise M.ErrorProyecto("Máscara de botones no válida")
+    g = q.get("giro", 0)
+    if not isinstance(g, int) or isinstance(g, bool) or not -1000 <= g <= 1000:
+        raise M.ErrorProyecto("Giro del ENC no válido")
     s = _sesion
     if s and getattr(s, "_p", None):
         s.mascara = m
+        s.giro = max(-99999, min(99999, getattr(s, "giro", 0) + g))
         s.vivo(s._p)
     return dict(ok=bool(s))
 

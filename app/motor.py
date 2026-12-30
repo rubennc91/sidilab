@@ -1554,6 +1554,7 @@ def ejecuta(p, ips, so, elf, d, res, ruta):
     res["trazas"]["motor"] = motor_trazas(lee("motor.csv").splitlines(), 0)[0]
     res["trazas"]["leds"] = serie_trazas(lee("leds.csv").splitlines(), 0, n=1)[0]
     res["trazas"]["seg7"] = serie_trazas(lee("seg7.csv").splitlines(), 0, n=8)[0]
+    res["trazas"]["pmods"] = serie_trazas(lee("pmods.csv").splitlines(), 0, n=1)[0]     # salidas de los Pmod SWT, BTN y ENC (bits en puente.cpp)
     res["trazas"]["vga"] = vga_trazas(d, lee("vga.csv").splitlines(), 0)
     res["trazas"]["audio"] = audio_trazas(lee("audio.csv").splitlines(), 0)
     res["trazas"].update(depura_trazas(lee("ila.csv").splitlines(), lee("axi.csv").splitlines(), lee_ila(so), sm)[0])
@@ -1748,6 +1749,28 @@ def plantilla(q):
     return dict(ok=True, ficheros=fs, componente=r["componentes"][0])
 
 
+def solucion_guia(gid, placa="zybo"):
+    """Solo en modo profesor: el proyecto de partida de una guía con la solución de soluciones/guias/<id>/ (como prueba_motor.py)."""
+    if not re.fullmatch(r"[a-z0-9-]+", str(gid)) or placa not in ("zybo", "nexys4", "nexys4ddr"):
+        raise ErrorProyecto("Guía no válida")
+    f = AQUI / "enunciados" / (f"{gid}.json" if placa == "zybo" else f"{gid}.{placa}.json")
+    d = AQUI / "soluciones" / "guias" / gid
+    if not f.is_file() or not d.is_dir():
+        raise ErrorProyecto("Esta guía no tiene solución para esta placa")
+    g = json.loads(f.read_text(encoding="utf-8"))
+    fu = g["fuentes"]
+    for b, x in g.get("propios", {}).items():
+        fu[b] = {y.name: y.read_text(encoding="utf-8") for y in (d / "nexys" if placa != "zybo" and (d / "nexys").is_dir() else d).glob("*.vhd")}
+        c = next((c for c in interfaz(fu[b], x.get("top")).get("componentes", []) if c["top"] == x.get("top")), None)
+        if c:
+            x["puertos"] = c["puertos"]
+    if (d / "main.c").exists():
+        fu["neorv32" if "neorv32" in g["bloques"] else "ps7"] = {"main.c": (d / "main.c").read_text(encoding="utf-8")}
+    if (d / f"{placa}.xdc").exists():
+        fu["pines"] = {f"{placa}.xdc": (d / f"{placa}.xdc").read_text(encoding="utf-8")}
+    return g
+
+
 def interfaz(fuentes, top=None):
     """Para la interfaz: entidades superiores de unos ficheros y, con top, sus puertos."""
     fs = {str(k): str(v) for k, v in (fuentes or {}).items() if str(k).lower().endswith((".vhd", ".vhdl"))}
@@ -1891,4 +1914,4 @@ def _catalogo(profesor):
     pl = {i: dict(placas.publica(q), plantilla=lee("modulos", q["xdc_rtl"])) for i in placas.disponibles() for q in [placas.carga(i)]}
     # ext_reservados: nombres que el motor no da a los puertos unidos a EXT (los de los IP); la web calcula con ellos
     # el nombre {puerto}_{k} que muestra en el diagrama, con la misma regla que generar()
-    return dict(plantillas=r, soluciones=sol, ejemplos=ej, ext_reservados=sorted({n.lower() for i in IPS for n, _, _ in IPS[i]["puertos"]}), xdc_rtl=lee("modulos", PLACA["xdc_rtl"]), placa=placas.publica(PLACA), placas=pl, placa_defecto=PLACA_DEFECTO)
+    return dict(profesor=bool(profesor), plantillas=r, soluciones=sol, ejemplos=ej, ext_reservados=sorted({n.lower() for i in IPS for n, _, _ in IPS[i]["puertos"]}), xdc_rtl=lee("modulos", PLACA["xdc_rtl"]), placa=placas.publica(PLACA), placas=pl, placa_defecto=PLACA_DEFECTO)

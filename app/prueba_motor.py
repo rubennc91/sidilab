@@ -398,6 +398,9 @@ if __name__ == "__main__":
         def con(p, **ins): return {**p, "instrumentos": {**p["instrumentos"], **ins}}
         h5 = guia("24-h5-enc", PLX)
         r = corre(SUF + "guía H5, horario", h5); ok(r, bus(r, "ld", 8) == 5, bus(r, "ld", 8))
+        # el puente registra las salidas del ENC (bits 8 y 9 de pmods) para el osciloscopio: 5 detenciones = 10 cambios de A y 10 de B
+        cam = lambda r, k: sum(1 for x, y in zip(r["trazas"]["pmods"], r["trazas"]["pmods"][1:]) if (x[1] ^ y[1]) >> k & 1)
+        ok(r, (cam(r, 8), cam(r, 9)) == (10, 10), (cam(r, 8), cam(r, 9)))
         r = corre(SUF + "guía H5, antihorario con SWT", con(h5, enc=dict(giro=[1, 9, -3], btn=None, sw=1))); ok(r, bus(r, "ld", 8) == 256 - 12, bus(r, "ld", 8))
         r = corre(SUF + "guía H5, BTN a cero", con(h5, enc=dict(giro=[1, 5, 5], btn=[6, 7], sw=0))); ok(r, bus(r, "ld", 8) == 0, bus(r, "ld", 8))
         print(f"    {SUF}guía H5 (ENC): +5, -12 con SWT y 0 con el pulsador")
@@ -559,9 +562,17 @@ if __name__ == "__main__":
     assert r["ok"] and not r["trazas"]["digital"][-1][1] >> k0 & 1
     assert sesion.pulsa({"mascara": 1 << 4})["ok"]; r = sesion.avanza(pv); assert r["ok"] and r["trazas"]["digital"][-1][1] >> k0 & 1, r["mensajes"]
     sesion.pulsa({"mascara": 0}); r = sesion.avanza(pv); assert r["ok"] and not r["trazas"]["digital"][-1][1] >> k0 & 1
+    # ENC girado a mano en Continuo: 2 detenciones (una cada 0,2 ms) dan 4 cambios de A en la traza de los Pmod, con B detrás
+    assert sesion.pulsa({"mascara": 0, "giro": 2})["ok"]; pm = []
+    for _ in range(4):
+        r = sesion.avanza(pv); assert r["ok"], r["mensajes"]; pm += [x[1] for x in r["trazas"]["pmods"]]
+    ca = sum(1 for x, y in zip(pm, pm[1:]) if (x ^ y) >> 8 & 1); cb = sum(1 for x, y in zip(pm, pm[1:]) if (x ^ y) >> 9 & 1)
+    assert (ca, cb) == (4, 4) and pm[-1] >> 8 & 3 == 3, (ca, cb, pm[-6:])
+    try: sesion.pulsa({"mascara": 0, "giro": 5000}); raise SystemExit("debía rechazarse")
+    except motor.ErrorProyecto: pass
     try: sesion.pulsa({"mascara": -1}); raise SystemExit("debía rechazarse")
     except motor.ErrorProyecto: pass
-    sesion.para(); print("    botón sujeto en vivo: correcto")
+    sesion.para(); print("    botón sujeto y ENC girado en vivo: correctos")
     print("    sesión: interruptores en vivo y aviso de cambios correctos")
     # Depuración: puntos de parada en el C con GDB y el tiempo congelado en la parada
     p = proy(True); p["fuentes"]["ps7"] = dict(menu); p["instrumentos"]["ms"] = 1

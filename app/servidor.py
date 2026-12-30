@@ -1,5 +1,5 @@
 """Servidor local de SiDiLab. Uso: python3 servidor.py [--profesor] [--puerto 8000]"""
-import re, argparse, json, os, sys, threading, traceback
+import re, argparse, json, os, sys, threading, traceback, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import motor
 import sesion
@@ -94,6 +94,12 @@ class H(BaseHTTPRequestHandler):
             self.responde(200, enunciados())
         elif re.fullmatch(r"/enunciados/[a-z0-9-]+(\.(nexys4|nexys4ddr))?\.(md|json)", ruta) and (ENUN / ruta[12:]).is_file():
             self.responde(200, (ENUN / ruta[12:]).read_bytes(), "application/json; charset=utf-8" if ruta.endswith(".json") else "text/markdown; charset=utf-8")
+        elif ruta == "/api/solucion_guia" and A.profesor:
+            q = urllib.parse.parse_qs(self.path.partition("?")[2])
+            try:
+                self.responde(200, motor.solucion_guia(q.get("id", [""])[0], q.get("placa", ["zybo"])[0]))
+            except motor.ErrorProyecto as e:
+                self.responde(400, {"error": str(e)})
         elif ruta == "/api/catalogo":
             self.responde(200, motor.catalogo(A.profesor))
         elif ruta == "/vivado/exportar_sidilab.tcl":

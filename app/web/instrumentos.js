@@ -22,6 +22,11 @@ function crearSenales(api){apiFC=apiFC||api;let memo=new Map(),mr=null;const cte
   if(ANAL.includes(q)){const k=fuente(q);if(k<0)return cte(0);if(k<2){const e=efectiva(api.E().ins.gen[k]),w=onda(e);if(e.forma=='continua')return cte(e.offset);return{f:c=>w(c/FC()),per:e.forma=='ruido'||!e.frec?0:FC()/e.frec,ruido:e.forma=='ruido'}}
    const t=api.R()?.trazas;if(!t)return cte(0);const n='dac'+k;if(mr!=api.R()){memo=new Map();mr=api.R()}if(!memo.has(n))memo.set(n,t.dac.length?ev(t.dac.map(x=>[x[0],x[k-1]])):cte(0));return memo.get(n)}
   const R=api.R();if(!R?.trazas)return cte(0);const pin=(jx,n)=>{const p=R.pines[PMOD[jx]?.[n]];if(p)return digital(p.senal);const h=R.banco.ad1?.split('.');return h&&h[0]==jx&&(n==+h[1]+1||n==+h[1]+2)?digital('_ad1_d'+(n-h[1]-1)):cte(0)};
+  /* Pmod que sacan señal sin la FPGA (SWT, BTN y ENC): el puente registra siempre sus salidas en trazas.pmods (bits 0-3 SW1-SW4,
+     4-7 BTN0-BTN3 y 8-11 A, B, BTN y SWT del ENC), también lo girado o pulsado a mano en «Continuo»; se usa si su pin no tiene puerto en el XDC */
+  if(/^(enc|swt|btn)$/.test(a)&&DEV[a].j1.slice(0,4).includes(b)){const h=R.banco[a]?.split('.');if(h&&h[0]!='JF'&&!R.pines[PMOD[h[0]]?.[+h[1]+DEV[a].j1.indexOf(b)]]){
+    const k=({swt:0,btn:4,enc:8})[a]+DEV[a].j1.indexOf(b),T=R.trazas.pmods||[],n='pm'+k;if(mr!=R){memo=new Map();mr=R}
+    if(!memo.has(n)){const o=[];let u=-1;for(const[c,m]of T){const v=m>>k&1;if(v!=u){o.push([c,v*3.3]);u=v}}memo.set(n,o.length?ev(o):cte(0))}return memo.get(n)}}
   if(DEV[a]){const h=R.banco[a]?.split('.');return h&&h[0]!='JF'?pin(h[0],+h[1]+DEV[a].j1.indexOf(b)):/^D[01]$/.test(b)?digital('_ad1_'+b.toLowerCase()):cte(0)}return pin(a,+b)}
  const media=s=>{if(s.cte!=null)return s.cte;let u=0,n=0;if(s.ev){const p=s.ev,M=api.M();for(let i=0;i<p.length;i++)u+=p[i][1]*((p[i+1]?.[0]??M)-p[i][0]);return u/(M-p[0][0]||1)}const T=s.per||5e5;for(;n<400;n++)u+=s.f((n+.5)/400*T);return u/400};
  return{senal,media,fuente}}
@@ -42,23 +47,35 @@ const E125=(a,b)=>{const r=[];for(let e=a;e<=b;e++)for(const m of[1,2,5])r.push(
 const VD=[...E125(-3,0),10],TD=[5e-8,...E125(-7,-1)];
 const MED=['Pk-Pk','Max','Min','Mean','RMS','Freq','Period','+Duty','Rise','Ampl'];
 function crearScope(api,S){const cv=document.getElementById('sc-cv'),pan=document.getElementById('sc-pan'),sof=document.getElementById('sc-sof'),W=760,H=452,X0=10,Y0=30,D=48,NC=560;
- const s=()=>api.E().sc;let A=null,run=1,single=0,est='Auto',ut=null;
+ const s=()=>api.E().sc;let A=null,ult={},ant={},run=1,single=0,est='Auto',ut=null;
  const vdiv=i=>VD[s().vd[i]]*s().sonda[i],vis=()=>[0,1,2,3].filter(i=>i<s().n&&s().on[i]);
  /* Lo que el canal i convierte en pantalla: sonda fisica, factor elegido en el menu, masa, acoplamiento, inversion */
- function canal(i){const c=s(),q=api.E().banco['s'+(i+1)],g=S.senal(q)||{f:()=>0,cte:0},masa=api.E().banco['m'+(i+1)],k=c.sonda[i]/c.fis[i],m=c.ac[i]=='AC'?S.media(g):0,z=c.inv[i]?-1:1,nula=c.ac[i]=='GND';
+ /* viva: la señal de la simulación actual (para buscar el disparo); si no, la guardada en la última captura (A.g), como la memoria de un
+    osciloscopio digital: en «Continuo», tras Single o con Normal sin disparo, los tramos nuevos no borran lo capturado */
+ function canal(i,viva){const c=s(),q=api.E().banco['s'+(i+1)],g=(!viva&&A?.g?.[i])||S.senal(q)||{f:()=>0,cte:0},masa=api.E().banco['m'+(i+1)],k=c.sonda[i]/c.fis[i],m=c.ac[i]=='AC'?S.media(g):0,z=c.inv[i]?-1:1,nula=c.ac[i]=='GND';
   return{g,suelta:!q||!masa,esc:v=>nula?0:z*(v*(q&&!masa?.85:1)-m)*k,k,nula}}
  function cruces(c,L,p){const sube=p!='baj',baja=p!='sub',h=1e-6,r=[];if(c.nula)return[];const g=c.g;if(g.cte!=null)return[];
   if(g.ev||g.ruido){const ev=g.ev||(g._r??=Array.from({length:8e3},(_,i)=>[i*50,g.f(i*50+1)]));let u=c.esc(ev[0][1]);for(let i=1;i<ev.length;i++){const v=c.esc(ev[i][1]);if(u<L-h&&v>=L-h&&sube||u>L+h&&v<=L+h&&baja)r.push(ev[i][0]);u=v}return r}
   const T=g.per,n=512;let u=c.esc(g.f(0));for(let i=1;i<=n;i++){const t=i/n*T,v=c.esc(g.f(t));if(u<L&&v>=L&&sube||u>L&&v<=L&&baja){let a=t-T/n,b=t,ua=u;for(let j=0;j<22;j++){const m=(a+b)/2,w=c.esc(g.f(m));(ua<L)==(w<L)?a=m:b=m}r.push(b)}u=v}r.per=T;return r}
- function adquiere(){const c=s(),w=14*TD[c.td]*FC(),off=c.tp*FC(),src=canal(c.src),fin=vis().some(i=>canal(i).g.fin)||src.g.fin||src.g.ruido,M=fin?(api.M()||1.5e5):Infinity,lo=w/2-off,hi=M-w/2-off,rnd=Math.random();
+ /* Recuerda el tramo actual y el anterior (con las señales de las sondas) para completar las capturas que caen en el borde de un tramo */
+ function tramo(){const RR=api.R();if(RR!==ult.R){ant=ult;ult={R:RR,c0:RR?.trazas?.c0||0,M:RR?.trazas?.ciclos,g:[0,1,2,3].map(i=>S.senal(api.E().banco['s'+(i+1)]))}}}
+ function adquiere(){tramo();const c=s(),w=14*TD[c.td]*FC(),off=c.tp*FC(),src=canal(c.src,1),fin=vis().some(i=>canal(i,1).g.fin)||src.g.fin||src.g.ruido,M=fin?(api.M()||1.5e5):Infinity,lo=w/2-off,hi=M-w/2-off,rnd=Math.random();
   let x=src.suelta&&!api.E().banco['s'+(c.src+1)]?[]:cruces(src,c.niv,c.pend),tt=null;
   if(x.length){if(x.per){const p=x[Math.floor(rnd*x.length)],a=Math.ceil((Math.max(0,lo)-p)/x.per),b=Math.floor((Math.min(hi,Math.max(0,lo)+FC())-p)/x.per);if(b>=a)tt=p+x.per*(a+Math.floor(Math.random()*(b-a+1)));else tt=p+x.per*Math.max(0,Math.round(((lo+Math.min(hi,FC()))/2-p)/x.per))}
    else{const f=x.filter(t=>t>=lo&&t<=hi),m=(lo+hi)/2;tt=f.length?f[Math.floor(rnd*f.length)]:x.reduce((u,t)=>Math.abs(t-m)<Math.abs(u-m)?t:u)}
    if(src.suelta)tt+=(Math.random()-.5)*w*.12}
   if(tt==null){if(c.modo=='Auto'&&!single){est='Auto';const a=Math.max(0,lo),b=Math.min(hi,a+FC());tt=b>a?a+rnd*(b-a):M/2*(.8+.4*rnd)-off}else{est='Ready';return}}else est="Trig'd";
-  A={tt,ph:Math.random()*6.28,sem:Math.random()*1e4,M};if(single){single=0;run=0;est='Stop'}}
+  A={tt,ph:Math.random()*6.28,sem:Math.random()*1e4,M,g:[0,1,2,3].map(i=>S.senal(api.E().banco['s'+(i+1)])),R:api.R(),c0:api.R()?.trazas?.c0||0};
+  { const d=A.c0-(ant.c0??NaN),ini=A.tt+c.tp*FC()-w/2;if(ini<0&&ant.g&&Math.abs(d-ant.M)<=1){
+     const ser=g=>g?.ev||(g?.cte!=null?[[0,g.cte]]:null);A.g=A.g.map((g,i)=>{const a=ser(ant.g[i]),n=ser(g);if(!a||!n)return g;const p=[...a.map(([x,v])=>[x-d,v]),...n];return{ev:p,f:x=>enEv(p,x),fin:1}});A.ini=-d}}if(single){single=0;run=0;est='Stop'}}
+ /* Captura parada cuya pantalla pasa del final del tramo: si llega el tramo siguiente de «Continuo» (contiguo), se le añaden sus datos,
+    como si el osciloscopio hubiera seguido adquiriendo hasta llenar la pantalla. Devuelve true si ha cambiado algo. */
+ function completa(){const R=api.R(),t=R?.trazas;if(!A?.g||!t||R===A.R)return false;const c=s(),fin=A.tt+c.tp*FC()+7*TD[c.td]*FC();
+  if(A.M==Infinity||A.M>=fin){A.R=R;return false}const d=(t.c0||0)-A.c0;A.R=R;if(Math.abs(d-A.M)>1)return false;
+  const ser=g=>g?.ev||(g?.cte!=null?[[0,g.cte]]:null),mk=p=>({ev:p,f:x=>enEv(p,x),fin:1});
+  A.g=A.g.map((g,i)=>{const a=ser(g),n=ser(S.senal(api.E().banco['s'+(i+1)]));return a&&n?mk([...a,...n.map(([x,v])=>[x+d,v])]):g});A.M=d+t.ciclos;return true}
  function columnas(i){const c=s(),k=canal(i),w=14*TD[c.td]*FC(),t0=A.tt+c.tp*FC()-w/2,dc=w/NC,mn=new Float32Array(NC),mx=new Float32Array(NC),lsb=vdiv(i)*10/256,hum=k.suelta?(api.E().banco['s'+(i+1)]?.45:.04):0;let r=A.sem+i*77,p=k.g.ev,j=0;if(p){let a=0,b=p.length;while(a<b){const m=a+b>>1;p[m][0]<=t0?a=m+1:b=m}j=a}
-  for(let x=0;x<NC;x++){const ca=t0+x*dc,cb=ca+dc;let a,b;if((k.g.fin||k.g.ruido)&&(ca<0||cb>A.M)){mn[x]=NaN;continue}
+  for(let x=0;x<NC;x++){const ca=t0+x*dc,cb=ca+dc;let a,b;if((k.g.fin||k.g.ruido)&&(ca<(A.ini||0)||cb>A.M)){mn[x]=NaN;continue}
    if(p){a=b=j?p[j-1][1]:p[0][1];while(j<p.length&&p[j][0]<cb){a=Math.min(a,p[j][1]);b=Math.max(b,p[j][1]);j++}}
    else if(k.g.per&&k.g.per<dc*1.2){a=9e9;b=-9e9;for(let q=0;q<24;q++){const v=k.g.f(ca+k.g.per*q/24);a=Math.min(a,v);b=Math.max(b,v)}}
    else{a=k.g.f(ca);b=k.g.f(cb);if(a>b)[a,b]=[b,a]}
@@ -87,7 +104,7 @@ function crearScope(api,S){const cv=document.getElementById('sc-cv'),pan=documen
   g.strokeStyle='#33424a';g.lineWidth=1;g.beginPath();for(let i=0;i<=14;i++){g.moveTo(X0+i*PX,Y0);g.lineTo(X0+i*PX,Y0+8*PY)}for(let i=0;i<=8;i++){g.moveTo(X0,Y0+i*PY);g.lineTo(X0+14*PX,Y0+i*PY)}g.stroke();g.strokeStyle='#5f7480';g.beginPath();for(let i=0;i<=70;i++){g.moveTo(X0+i*PX/5,cy-3);g.lineTo(X0+i*PX/5,cy+3)}for(let i=0;i<=40;i++){g.moveTo(cx-3,Y0+i*PY/5);g.lineTo(cx+3,Y0+i*PY/5)}g.stroke();
   const Y=(i,v)=>Math.max(Y0,Math.min(Y0+8*PY,cy-(c.pos[i]+v/vdiv(i))*PY));columnasG=[];api.trazos=[];
   if(A)for(const i of vis()){const q=columnas(i);columnasG[i]=q;g.strokeStyle=COLC[i];g.lineWidth=1.7;g.beginPath();let u=null,d='';for(let x=0;x<NC;x++){if(q.mn[x]!=q.mn[x]){u=null;continue}const X=X0+(x+.5)*14*PX/NC,a=Y(i,q.mx[x]),b=Y(i,q.mn[x]);if(u==null)g.moveTo(X,a);else g.lineTo(X,a);if(b-a>.6)g.lineTo(X,b);if(!(x&1)||b-a>4)d+=(u==null?'M':'L')+((X-X0)*.541).toFixed(1)+' '+((a-Y0)*.641).toFixed(1)+(b-a>1?'L'+((X-X0)*.541).toFixed(1)+' '+((b-Y0)*.641).toFixed(1):'');u=b}g.stroke();api.trazos.push([i,d])}
-  if(columnasG.some(q=>q&&q.mn.some(v=>v!=v))){g.fillStyle='#9fb0ab';g.textAlign='right';g.fillText(`Sin datos: la simulación dura ${+(A.M/FC()*1e3).toFixed(2)} ms`,X0+14*PX-8,Y0+12)}
+  if(columnasG.some(q=>q&&q.mn.some(v=>v!=v))){g.fillStyle='#9fb0ab';g.textAlign='right';g.fillText(`Sin datos: la simulación llega hasta ${+((A.c0+A.M)/FC()*1e3).toFixed(2)} ms`,X0+14*PX-8,Y0+12)}
   for(const i of vis()){const y=Y(i,0);g.fillStyle=COLC[i];g.beginPath();g.moveTo(X0-9,y-7);g.lineTo(X0+1,y);g.lineTo(X0-9,y+7);g.fill();g.fillStyle=COLC[i];g.textAlign='left';g.fillText(i+1,X0+4,y-9)}
   if(c.on[c.src]){const y=Y(c.src,c.niv);g.fillStyle='#ff9d3c';g.beginPath();g.moveTo(X0+14*PX+9,y-7);g.lineTo(X0+14*PX-1,y);g.lineTo(X0+14*PX+9,y+7);g.fill();if(ut&&performance.now()-ut<2500){g.setLineDash([6,5]);g.strokeStyle='#ff9d3c';g.beginPath();g.moveTo(X0,y);g.lineTo(X0+14*PX,y);g.stroke();g.setLineDash([])}}
   const xt=Math.max(X0,Math.min(X0+14*PX,cx-c.tp/TD[c.td]*PX));g.fillStyle='#ff9d3c';g.beginPath();g.moveTo(xt-7,Y0-1);g.lineTo(xt+7,Y0-1);g.lineTo(xt,Y0+9);g.fill();
@@ -109,10 +126,10 @@ function crearScope(api,S){const cv=document.getElementById('sc-cv'),pan=documen
    if(d.t=='Off')return[pr,null,null,null,null,null];if(d.t=='SPI')return d.pg?[o('Length',d.bits+' bits',()=>d.bits=cic([4,8,12,16,24,32],d.bits)),o('Bit order',d.ord,()=>d.ord=d.ord=='MSB'?'LSB':'MSB'),fm,um,li,pg]:[pr,o('CLK','CH'+(d.clk+1)+(d.edge=='sub'?' ↑':' ↓'),()=>{if(d.edge=='sub')d.edge='baj';else{d.edge='sub';d.clk=nch(d.clk)}}),o('MOSI',cn(d.mosi),nx('mosi',-1)),o('MISO',cn(d.miso),nx('miso',-1)),o('CS',d.cs<0?'Timeout':'CH'+(d.cs+1),nx('cs',-1)),pg];
    return d.pg?[o('Data bits',d.ub,()=>d.ub=d.ub==8?7:8),fm,um,li,null,pg]:[pr,o('Source','CH'+(d.src+1),()=>d.src=nch(d.src)),o('Baud',d.baud,()=>d.baud=cic([9600,19200,38400,57600,115200,230400],d.baud)),o('Parity',{N:'None',E:'Even',O:'Odd'}[d.par],()=>d.par=cic(['N','E','O'],d.par)),null,pg]}
   return[o('Channels',c.n+' canales',()=>{c.n=c.n==2?4:2;if(c.n==2){c.src=Math.min(c.src,1);c.cs=Math.min(c.cs,1);c.ms=Math.min(c.ms,1);const d=c.dec;d.clk=Math.min(d.clk,1);d.src=Math.min(d.src,1);for(const k of['mosi','miso','cs'])if(d[k]>1)d[k]=-1}api.cables()}),o('Auto Setup',c.auto?'Permitido':'Bloqueado',()=>{if(api.profe())c.auto^=1;else api.avisa('Solo el profesor puede cambiarlo.')}),null,null,null,null]};
- function cincuenta(){const c=s(),k=canal(c.src),g=k.g;let a=9e9,b=-9e9;const me=v=>{v=k.esc(v);a=Math.min(a,v);b=Math.max(b,v)};if(g.ev)g.ev.forEach(x=>me(x[1]));else if(g.cte!=null)me(g.cte);else for(let i=0;i<400;i++)me(g.f(i/400*(g.per||4e5)));c.niv=+((a+b)/2).toPrecision(4);return[a,b]}
+ function cincuenta(){const c=s(),k=canal(c.src,1),g=k.g;let a=9e9,b=-9e9;const me=v=>{v=k.esc(v);a=Math.min(a,v);b=Math.max(b,v)};if(g.ev)g.ev.forEach(x=>me(x[1]));else if(g.cte!=null)me(g.cte);else for(let i=0;i<400;i++)me(g.f(i/400*(g.per||4e5)));c.niv=+((a+b)/2).toPrecision(4);return[a,b]}
  function auto(){const c=s();if(!c.auto)return api.avisa('Auto Setup está bloqueado en esta práctica: ajusta los mandos a mano.');const a=[0,1,2,3].filter(i=>i<c.n&&api.E().banco['s'+(i+1)]);c.on=[0,1,2,3].map(i=>+a.includes(i));if(!a.length)return;c.src=a[0];c.tp=0;c.modo='Auto';c.pend='sub';
   a.forEach((i,k)=>{c.ac[i]='DC';const u=c.src;c.src=i;const[l,h]=cincuenta();c.src=u;const al=8/a.length;c.vd[i]=Math.max(0,VD.findIndex(v=>v*c.sonda[i]*al*.8>=(h-l||c.sonda[i]*.1)));const d=vdiv(i);c.pos[i]=+((4-al*(k+.5))-(l+h)/2/d).toFixed(1)});cincuenta();
-  const x=cruces(canal(c.src),c.niv,'sub'),T=x.per||(x.length>1?(x.at(-1)-x[0])/(x.length-1):0);if(T)c.td=Math.max(0,TD.findIndex(v=>v*14*FC()>=T*2.5));run=1;single=0}
+  const x=cruces(canal(c.src,1),c.niv,'sub'),T=x.per||(x.length>1?(x.at(-1)-x[0])/(x.length-1):0);if(T)c.td=Math.max(0,TD.findIndex(v=>v*14*FC()>=T*2.5));run=1;single=0}
  function boton(b){const c=s(),m=b.match(/^CH(\d)$/);if(m){const i=m[1]-1;if(c.on[i]&&c.menu==b)c.on[i]=0;else{c.on[i]=1;c.menu=b}}else if(b=='run'){run^=1;single=0;est=run?'Auto':'Stop'}else if(b=='single'){single=1;run=1;est='Ready';A=null}else if(b=='auto')c.modo='Auto',single=0,run=1;else if(b=='normal'){c.modo='Normal';single=0;run=1}
   else if(b=='setup')auto();else if(b=='default'){const n=INS0().sc;Object.assign(c,n,{n:c.n,fis:c.fis,auto:c.auto,sonda:[1,1,1,1],pos:[0,0,0,0],on:[1,0,0,0],niv:0,med:[]});run=1}else if(b=='TRIG'||b=='CURSORS'||b=='MEASURE'||b=='UTIL'||b=='DECODE'){if(b=='CURSORS'&&c.menu==b&&c.cur)c.cur=0;else{c.menu=b;if(b=='CURSORS'&&!c.cur)c.cur=1}}
   else if(b[0]=='s')M()[b[1]]?.f();else if(b[0]=='p'){const i=+b[1];c.fis[i]=c.fis[i]==10?1:10}todo()}
@@ -131,7 +148,7 @@ function crearScope(api,S){const cv=document.getElementById('sc-cv'),pan=documen
  let ar=0;cv.addEventListener('pointerdown',e=>{const c=s();if(!c.cur)return;const z=cv.clientWidth/W,x=((e.offsetX/z)-X0)/52.8-7,y=4-((e.offsetY/z)-Y0)/48,o=[];if(c.cur&1)c.cx.forEach((v,i)=>o.push([Math.abs(v-x),'X'+(i+1)]));if(c.cur&2)c.cy.forEach((v,i)=>o.push([Math.abs(v-y),'Y'+(i+1)]));o.sort((a,b)=>a[0]-b[0]);if(o[0][0]<.6){c.cq=o[0][1];ar=1;cv.setPointerCapture(e.pointerId)}});
  cv.addEventListener('pointermove',e=>{if(!ar)return;const c=s(),z=cv.clientWidth/W,j=c.cq[1]-1;if(c.cq[0]=='X')c.cx[j]=+Math.max(-7,Math.min(7,((e.offsetX/z)-X0)/52.8-7)).toFixed(2);else c.cy[j]=+Math.max(-4,Math.min(4,4-((e.offsetY/z)-Y0)/48)).toFixed(2);pinta()});cv.addEventListener('pointerup',()=>{if(ar){ar=0;todo()}});cv.addEventListener('pointercancel',()=>ar=0);
  const lento=matchMedia('(prefers-reduced-motion:reduce)').matches;setInterval(()=>{if(document.hidden||!api.visible())return;if(run){adquiere();pinta();if(!run)panel()}else if(ut&&performance.now()-ut<2700)pinta()},lento?1000:140);
- return{panel,pinta,estado:()=>est,nuevo(){if(!run)return;adquiere()},gira,boton}}
+ return{panel,pinta,estado:()=>est,nuevo(){tramo();if(!run){if(completa())pinta();return}adquiere()},gira,boton}}
 
 /* ================= GENERADOR ================= */
 const FORMA=[['seno','Sine'],['cuadrada','Square'],['rampa','Ramp'],['ruido','Noise'],['continua','DC']];
