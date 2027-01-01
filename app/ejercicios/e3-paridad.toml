@@ -1,0 +1,84 @@
+titulo = "Receptor de 4 bits con paridad"
+clase = "examen"
+top = "paridad"
+enunciado = """
+Recibe por `rx` una trama de 4 bits de datos, primero el menos significativo, y un bit de paridad par. Llega un bit por ciclo de reloj.
+
+- `ini` a 1 anuncia que el primer dato llega en el ciclo siguiente.
+- Tras el bit de paridad, `listo` vale 1 durante un ciclo. En ese momento `dato` tiene los 4 bits.
+- `error` vale 1 si el número de unos, contando la paridad, es impar. Conserva su valor hasta la trama siguiente.
+- `rst` es asíncrono y activo a nivel alto.
+"""
+exige = [["rising_edge|'\\s*event", "El registro usa un flanco de reloj", "No aparece ningún `rising_edge(clk)`"]]
+vhdl = '''
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity paridad is
+  port (clk, rst     : in  std_logic;
+        ini, rx      : in  std_logic;
+        dato         : out std_logic_vector(3 downto 0);
+        listo, error : out std_logic);
+end paridad;
+
+architecture rtl of paridad is
+  type t_estado is (REPOSO, DATOS, COMPRUEBA);
+  signal estado : t_estado;
+  signal n      : unsigned(1 downto 0);
+  signal desp   : std_logic_vector(3 downto 0);
+begin
+  process (clk, rst)
+    variable p : std_logic;
+  begin
+    if rst = '1' then
+      estado <= REPOSO;
+      n      <= "00";
+      desp   <= "0000";
+      dato   <= "0000";
+      listo  <= '0';
+      error  <= '0';
+    elsif rising_edge(clk) then
+      listo <= '0';
+      case estado is
+        when REPOSO =>
+          n <= "00";
+          if ini = '1' then
+            estado <= DATOS;
+          end if;
+        when DATOS =>
+          desp <= rx & desp(3 downto 1);
+          n    <= n + 1;
+          if n = 3 then
+            estado <= COMPRUEBA;
+          end if;
+        when COMPRUEBA =>
+          p := rx;
+          for i in 0 to 3 loop
+            p := p xor desp(i);
+          end loop;
+          error  <= p;
+          dato   <= desp;
+          listo  <= '1';
+          estado <= REPOSO;
+      end case;
+    end if;
+  end process;
+end rtl;
+'''
+
+[[fallo]]
+tipo = "reloj"
+cambios = [["elsif rising_edge(clk) then", "elsif clk = '1' then"]]
+marca = ["elsif clk = '1' then"]
+por_que = "`clk = '1'` es un nivel, no un flanco: describe latches transparentes, no biestables. En simulación casi no se nota, porque el proceso solo se despierta cuando cambian `clk` o `rst`. Usa `rising_edge(clk)`."
+
+[[fallo]]
+tipo = "senal"
+cambios = [["    variable p : std_logic;\n", ""], ["  signal desp   : std_logic_vector(3 downto 0);\n", "  signal desp   : std_logic_vector(3 downto 0);\n  signal p      : std_logic;\n"], ["p := rx;", "p <= rx;"], ["p := p xor desp(i);", "p <= p xor desp(i);"]]
+marca = ["p <= rx;", "p <= p xor desp(i);", "signal p      : std_logic;"]
+por_que = "Una señal no cambia hasta que el proceso termina: en cada vuelta del bucle se lee el valor antiguo de `p` y solo cuenta la última asignación. Para acumular dentro del proceso hace falta una variable, con `:=`."
+
+[cronograma]
+entradas = { rst = "100000000000000", ini = "010000001000000", rx = "001101000101000" }
+internas = [["estado", "t_estado"]]

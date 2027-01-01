@@ -1,0 +1,11 @@
+titulo = "La barra de LEDs no se enciende"
+clase = "banco"
+donde = "c"
+enunciado = """
+El programa enciende en el Pmod 8LD tantos LEDs, desde LD0, como indica `SW3`-`SW0`. Con 8 o más, los enciende todos. Usa el AXI GPIO: el canal 1 son los LEDs y el canal 2, los interruptores.
+
+**Lo que pasa:** compila sin avisos y no se enciende ningún LED.
+
+**Por dónde empezar:** mira en el bus AXI qué escribe el programa y en qué dirección. En el AXI GPIO, `0x0` son los datos del canal 1 y `0x8`, los del canal 2.
+"""
+por_que = "El valor de la barra se calcula bien, pero se escribe en `0x8`, el canal de los interruptores. En `XGpio_DiscreteWrite` el segundo argumento es el canal: tiene que ser 1."

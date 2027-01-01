@@ -44,8 +44,148 @@ if __name__ == "__main__":
     n = min(len(a), len(d)); assert n > 250 and all(a[i][0] == d[i][0] and d[i][1] == 4095 - a[i][0] for i in range(n-1)), "DAC != ADC"
     assert all(a[i+1][1] == d[i][0] for i in range(n-2)), "lazo DA2 -> AD1"
     print("    tramas comprobadas:", n)
+    # Errores y ruido medidos en la placa: desviación del lazo DA2 -> AD1 de unos pocos LSB, ruido de ±1 y resultado repetible
+    p = proy(True); p["instrumentos"]["real"] = True; p["instrumentos"]["gen"][0] = dict(forma="continua", offset=1.65 + 3.3 / 8192)
+    R1, R2 = corre("errores y ruido de la placa", p), corre("errores y ruido, repetida", p); assert R1["ok"] and not R1["mensajes"], R1["mensajes"]
+    a, a2, d = tramas(R1, ("ad1_cs", "ad1_sclk", "ad1_d0", "ad1_d1")), tramas(R2, ("ad1_cs", "ad1_sclk", "ad1_d0", "ad1_d1")), tramas(R1, ("da2_sync", "da2_sclk", "da2_dina", "da2_dinb"))
+    n = min(len(a), len(d), len(a2)) - 2; dif = [a[i+1][1] - d[i][0] for i in range(5, n)]
+    assert a[:n] == a2[:n] and {x[0] for x in a[5:n]} <= {2047, 2048, 2049} and 0 < min(dif) and max(dif) <= 3, (set(x[0] for x in a), set(dif))
+    print("    con errores y ruido: AD1 a 1,65 V lee", sorted({x[0] for x in a[5:n]}), "| DA2 -> AD1 se desvía", sorted(set(dif)), "LSB")
+    a, d = tramas(r, ("ad1_cs", "ad1_sclk", "ad1_d0", "ad1_d1")), tramas(r, ("da2_sync", "da2_sclk", "da2_dina", "da2_dinb"))
+    k = [r["trazas"]["senales"].index(x) for x in ("ad1_sclk", "ad1_d0")]; u, ant, ret = None, (1, 0), set()
+    for c, x in r["trazas"]["digital"]:       # retardo de salida del AD1: en la placa, 1 ciclo a 50 MHz tras bajar SCLK
+        v = tuple(x >> i & 1 for i in k)
+        if ant[0] and not v[0]: u = c
+        if v[1] != ant[1]: ret.add(c - u)
+        ant = v
+    assert ret == {1}, ("retardo de D0", ret)
     ax = r["trazas"]["axi"]; assert any(x[1] == "W" for x in ax) and any(x[1] == "R" for x in ax), ax[:4]
     print(f"    AXI: {len(ax)} transacciones; primera {ax[0][1]} 0x{ax[0][2]:08X} = 0x{ax[0][3]:X}")
+    # Botón «Comprobar» de las guías: cada hito resuelto cumple todo y cada fallo se ve en el punto que toca
+    import comprueba
+    from pathlib import Path
+    def hito(h, c=None, **cambios):
+        q = proy(True)
+        if c: q["fuentes"]["ps7"] = {"main.c": (motor.AQUI / "soluciones" / "comprueba" / c).read_text(encoding="utf-8")}
+        for f_, (x, y) in cambios.items():
+            b_ = "axi_da2" if f_ == "da2_ctrl" else "axi_ad1"; s_ = q["fuentes"][b_][f_ + ".vhd"]; assert x in s_, x
+            q["fuentes"][b_][f_ + ".vhd"] = s_.replace(x, y)
+        z = comprueba.comprueba(q, h); mal_ = [x["texto"] + " | " + x["medida"] for x in z["puntos"] if x["ok"] is False]
+        print(f"--- comprobar {h} {c or ''} {', '.join(cambios)}: ok={z['ok']}", mal_, z["mensajes"]); return z["ok"], mal_, z["mensajes"]
+    for h, c in (("da2-1", None), ("ad1-1", None), ("da2-2", "da2-2.c"), ("da2-3", "da2-3.c"), ("ad1-2", "ad1-2.c"), ("ad1-3", "ad1-3.c")):
+        z = hito(h, c); assert z[0] and not z[1] and not z[2], z
+    z = hito("ad1-1", muestreo=("cuenta + 1 >= unsigned(periodo)", "cuenta >= unsigned(periodo)")); assert len(z[1]) == 2 and "501" in z[1][0], z
+    z = hito("ad1-1", ad1_ctrl=("desp0(11 downto 0)", "desp0(15 downto 4)")); assert len(z[1]) == 1 and "canal 0" in z[1][0], z
+    z = hito("ad1-1", ad1_ctrl=(":= 2)", ":= 1)")); assert len(z[1]) == 1 and "25,0 MHz" in z[1][0], z
+    z = hito("da2-1", ad1_ctrl=("bits <= bits + 1;", "bits <= bits + 1")); assert z[0], ("un error en el AD1 no afecta al hito del DA2", z)
+    z = hito("ad1-1", ad1_ctrl=("bits <= bits + 1;", "bits <= bits + 1")); assert not z[0] and not z[1] and z[2][0]["fichero"] == "ad1_ctrl.vhd", z
+    z = hito("ad1-2", None); assert "100,00 kS/s" in z[1][0], z
+    z = comprueba.comprueba({**proy(True), "banco": {}}, "da2-1"); assert not z["ok"] and "Conecta el Pmod DA2" in z["mensajes"][0]["texto"], z
+    try: comprueba.comprueba(proy(True), "../x"); raise SystemExit("comprobación desconocida aceptada")
+    except motor.ErrorProyecto: pass
+    # «Encuentra el error»: la solución pasa, cada fallo por separado se detecta y cada avería de banco falla hasta que se arregla
+    import json, importlib.util, ejercicios
+    lj = ejercicios.lista()["ejercicios"]; assert [x["clase"] for x in lj] == ["examen"] * 6 + ["banco"] * 4, lj
+    assert not any(k in x for x in lj for k in ("fallo", "bien", "por_que", "donde", "vhdl_bien")), "la lista no debe llevar respuestas"
+    for x in lj[:6]:
+        ej = ejercicios.carga(x["id"]); z = ejercicios.ejercicio(dict(id=x["id"], accion="arregla", vhdl=ej["bien"])); assert z["ok"], (x["id"], z)
+        assert not ejercicios.ejercicio(dict(id=x["id"], accion="arregla", vhdl=x["vhdl"]))["ok"]
+        for fa in ej["fallo"]:
+            assert fa["tipo"] in ejercicios.TIPOS and 1 <= len(fa["lineas"]) <= 3, fa
+            z = ejercicios.ejercicio(dict(id=x["id"], accion="arregla", vhdl=ejercicios.con_fallos(ej, [fa]))); assert not z["ok"], (x["id"], fa["tipo"])
+            assert fa["tipo"] != "latch" or any("latch en" in q["medida"] for q in z["puntos"]), ("el latch no se ve al sintetizar", x["id"], z)
+        z = ejercicios.ejercicio(dict(id=x["id"], accion="marca", marcas=[dict(linea=fa["lineas"][0], tipo=fa["tipo"]) for fa in ej["fallo"]])); assert z["ok"], z
+        z = ejercicios.ejercicio(dict(id=x["id"], accion="marca", marcas=[dict(linea=1, tipo="sens"), dict(linea=ej["fallo"][0]["lineas"][0], tipo="nada")])); assert [m["estado"] for m in z["marcas"]] == ["no", "tipo"], z
+        so = ejercicios.ejercicio(dict(id=x["id"], accion="solucion"))["cronograma"]; z = ejercicios.ejercicio(dict(id=x["id"], accion="cronograma", celdas=so)); assert z["ok"], z
+        z = ejercicios.ejercicio(dict(id=x["id"], accion="cronograma", celdas={})); assert not z["ok"] and z["bien"] == 0
+    ej = ejercicios.carga("e4-pasos")["bien"]
+    for malo, dice in ((ej.replace("  inicio <=", "  process begin loop null; end loop; end process;\n  inicio <="), "no termina"), (ej.replace("use ieee.numeric_std.all;", "use ieee.numeric_std.all;\nuse std.textio.all;"), "textio"),
+                       (ej.replace("inicio          : out", "ini0            : out").replace("inicio <=", "ini0 <="), "conservar su nombre")):
+        z = ejercicios.ejercicio(dict(id="e4-pasos", accion="arregla", vhdl=malo)); assert not z["ok"] and any(dice in m["texto"] for m in z["mensajes"]), (dice, z)
+    print("    ejercicios de examen: 6 soluciones correctas y sus 13 fallos detectados uno a uno")
+    _sj = importlib.util.spec_from_file_location("genera", motor.AQUI / "soluciones" / "ejercicios" / "genera.py"); GE = importlib.util.module_from_spec(_sj); _sj.loader.exec_module(GE)
+    buenos, averiados = GE.buenos(), GE.averiados()
+    for x in ejercicios.BANCO:
+        ej = ejercicios.carga(x); assert json.loads((ejercicios.DIR / f"{x}.json").read_text(encoding="utf-8")) == averiados[x], f"{x}.json no está al día: ejecuta genera.py"
+        de = lambda g: dict(bloques=g["bloques"], conexiones=g["conexiones"], propios=g.get("propios", {}), fuentes=g["fuentes"], banco=g["banco"], instrumentos=g["ins"])
+        z = ejercicios.ejercicio(dict(id=x, accion="comprueba", proyecto=de(averiados[x]), donde=ej["donde"])); assert not z["ok"] and z["puntos"] and "por_que" not in z, z
+        z = ejercicios.ejercicio(dict(id=x, accion="comprueba", proyecto=de(buenos[x]), donde=ej["donde"])); assert z["ok"] and z["donde"], z
+        assert not ejercicios.ejercicio(dict(id=x, accion="comprueba", proyecto=de(buenos[x]), donde="nada"))["donde"]
+        print(f"    avería {x}: falla averiada y pasa arreglada")
+    # Latches de un case, que GHDL no avisa (latches.py): directo, a través de otra señal y de un solo bit; los registros no lo son
+    vl = """library ieee;
+use ieee.std_logic_1164.all;
+entity mando is
+  port (clk : in std_logic; sw : in std_logic_vector(3 downto 0); ld : out std_logic_vector(7 downto 0));
+end mando;
+architecture rtl of mando is
+  signal m : std_logic_vector(1 downto 0);
+  signal r : std_logic := '0';
+begin
+  process (all) begin
+    case sw(1 downto 0) is
+      when "00" => ld(0) <= '1';
+      when "01" => ld(0) <= '0';
+      when others => null;
+    end case;
+  end process;
+  process (all) begin
+    case sw(3 downto 2) is
+      when "00" => m <= "01";
+      when "01" => m <= "10";
+      when others => null;
+    end case;
+  end process;
+  process (clk) begin
+    if rising_edge(clk) then
+      case sw(1 downto 0) is
+        when "00" => r <= '1';
+        when "01" => r <= '0';
+        when others => null;
+      end case;
+    end if;
+  end process;
+  ld(7 downto 1) <= "0000" & r & m;
+end rtl;
+"""
+    xl = "".join(f"set_property -dict {{ PACKAGE_PIN {pi} IOSTANDARD LVCMOS33 }} [get_ports {{ {n} }}];\n" for n, pi in
+                 [("clk", motor.PLACA["reloj"]["pin"])] + [(f"sw[{k}]", motor.SW[k]) for k in range(4)] + [(f"ld[{k}]", pi) for k, pi in enumerate(motor.PMOD["JC"].values())])
+    xl += "create_clock -period 8.00 [get_ports { clk }];\n"
+    pla = lambda v: dict(bloques=["pines", "mando"], conexiones=[], propios={"mando": {}}, fuentes={"mando": {"mando.vhd": v}, "pines": {"zybo.xdc": xl}}, banco={}, instrumentos=dict(ms=0.1, sw=0))
+    def avl(v):
+        r = motor.simula(pla(v)); assert r["ok"], r["mensajes"]
+        return [(m["texto"].split(" no recibe")[0], m["fichero"], m["linea"]) for m in r["mensajes"] if "latch" in m["texto"]]
+    bien = vl.replace("  process (all) begin\n    case sw(1", "  process (all) begin\n    ld(0) <= '0';\n    case sw(1").replace("  process (all) begin\n    case sw(3", "  process (all) begin\n    m <= \"00\";\n    case sw(3")
+    for vez in (1, 2):         # la segunda vez ya está compilado y el aviso tiene que salir igual
+        z = avl(vl); assert sorted(z) == [("ld(0)", "mando.vhd", 11), ("m", "mando.vhd", 18)], z
+    assert avl(bien) == [], avl(bien)
+    print("    latches de un case: avisa de ld(0) y m, y calla con valor por defecto y en los registros")
+    # «Llevar a Vivado»: el Tcl de la práctica, de un diseño con AXI Timer, de otro solo de PL y los que aún no admite
+    viv = lambda p: (lambda r: (r["ok"], r.get("ficheros", {}), r["mensajes"]))(motor.vivado(p))
+    b, f, m = viv(proy(True)); t = f["crear_proyecto.tcl"]; assert b and not m, m
+    for x in ("create_bd_cell -type module -reference axi_ad1 axi_ad1_0", "axi_ad1_0 0x43C00000", "axi_da2_0 0x43C10000", "[get_bd_pins axi_ad1_0/irq] [get_bd_pins processing_system7_0/IRQ_F2P]",
+              "create_bd_port -dir I ad1_d0", "PCW_FPGA0_PERIPHERAL_FREQMHZ 50 ", "set_property top sistema_wrapper"): assert x in t, x
+    assert '#include_next "xparameters.h"' in f["vitis/src/xparameters.h"] and "#define XPAR_AXI_AD1_0_S_AXI_BASEADDR 0x43C00000" in f["vitis/src/xparameters.h"]
+    guia = lambda g, pl="zybo": (lambda q: {"placa": pl, **q.get("proyecto", q)})(motor.solucion_guia(g, pl))
+    b, f, m = viv(guia("51-s12-axi-timer")); t = f["crear_proyecto.tcl"]
+    assert b and "xilinx.com:ip:axi_timer axi_timer_1" in t and "[get_bd_pins axi_timer_0/interrupt] [get_bd_pins xlconcat_0/In1]" in t and "sidilab_axi" not in t
+    b, f, m = viv(guia("29-h10-da2-fijo")); t = f["crear_proyecto.tcl"]
+    assert b and list(f) == ["crear_proyecto.tcl"] and "set_property top dac_fijo" in t and "create_bd_design" not in t
+    b, f, m = viv(guia("76-n7-temp", "nexys4ddr")); assert b and "-part xc7a100tcsg324-1" in f["crear_proyecto.tcl"] and "nexys4ddr.xdc" in f["crear_proyecto.tcl"]
+    b, f, m = viv(guia("78-n9-riscv", "nexys4ddr")); assert not b and "NEORV32" in m[0]["texto"]
+    q = proy(True); q["fuentes"]["axi_da2"]["da2_ctrl.vhd"] = q["fuentes"]["axi_da2"]["da2_ctrl.vhd"].replace("architecture rtl of da2_ctrl is", "architecture rtl of da2_ctrl is\n  component clk_wiz_0 port (clk_in1 : in std_logic; clk_out1 : out std_logic); end component;")
+    b, f, m = viv(q); assert not b and "clk_wiz_0" in m[0]["texto"], m
+    print("    Llevar a Vivado: práctica, AXI Timer, solo PL en Zybo y Nexys, y avisos de lo que no admite")
+    p = proy(True); p["fuentes"]["axi_ad1"]["ad1_ctrl.vhd"] += "-- salto del reloj\n"; corre0, veces = motor._corre, []
+    def con_salto(cmd, *a, **k):       # la primera vez, el error falso que da GHDL si el reloj de WSL salta hacia atrás
+        if cmd[:2] == ["ghdl", "-m"]:
+            veces.append(1)
+            if len(veces) == 1: return 'sistema.vhd:1:1:error: entity "sistema" is obsoleted by package "p"', 1
+        return corre0(cmd, *a, **k)
+    motor._corre = con_salto
+    try: r = corre("salto del reloj en GHDL", p)
+    finally: motor._corre = corre0
+    assert r["ok"] and len(veces) == 2 and not r["mensajes"], (veces, r["mensajes"])
     r = corre("plantilla sin completar", proy(False)); assert any("ninguna trama" in m["texto"] for m in r["mensajes"])
     p = proy(True); p["fuentes"]["axi_ad1"]["ad1_ctrl.vhd"] = p["fuentes"]["axi_ad1"]["ad1_ctrl.vhd"].replace("bits <= bits + 1;", "bits <= bits + 1", 1)
     r = corre("error de VHDL", p); assert not r["ok"] and r["mensajes"][-1]["fichero"] == "ad1_ctrl.vhd"
@@ -431,6 +571,15 @@ if __name__ == "__main__":
             h10 = guia("29-h10-da2-fijo", PLX)
             r = corre("DA2 con PD = 01", mal(h10, "dac_fijo", "dac_fijo.vhd", ('"0000" & sw', '"0001" & sw')))
             ok(r, dice(r, "PD1 PD0", "00 01 100000000000") and r["trazas"]["dac"][-1][1] < 0.01 and r["protocolo"]["DA2"]["apagadas"] > 0, r["mensajes"], r["trazas"]["dac"][-1])
+            # Modos de apagado, como se midieron en una Zybo: 01 (1 kΩ) da 0 V; 10 (100 kΩ) cae con 4,7 us; 11 (alta impedancia) mantiene la tensión.
+            # La salida está a 3,094 V y a los 0,4 ms (50000 ciclos) cambian PD1 PD0. Se mira 4,7 y 50 us después de empezar a caer.
+            for pd, bien in (("01", lambda x, y: x < 0.001 and y == 0), ("10", lambda x, y: 1.0 < x < 1.25 and y == 0), ("11", lambda x, y: x > 3 and y > 3)):
+                q = mal(h10, "dac_fijo", "dac_fijo.vhd", ('"0000" & sw', '"00" & modo & sw'),
+                        ("  signal palabra ", '  signal modo : std_logic_vector(1 downto 0) := "00";\n  signal nt : natural := 0;\n  signal palabra '),
+                        ("      if t = PERIODO - 1", f'      if nt < 50000 then nt <= nt + 1; else modo <= "{pd}"; end if;\n      if t = PERIODO - 1'))
+                r = corre(f"DA2, apagado con PD = {pd}", con(q, sw=15, ms=1)); D = r["trazas"]["dac"]
+                k = next((c for c, a, *_ in D if c > 50000 and a < 3.09), 0); en = lambda c: [a for c0, a, *_ in D if c0 <= c][-1]
+                ok(r, k and bien(en(k + 588), en(k + 6250)) and len(D) < 1000 and dice(r, "PD1 PD0", f"00 {pd} 111100000000"), k, len(D), D[-4:], r["mensajes"])
             r = corre("DA2 con 17 flancos", mal(h10, "dac_fijo", "dac_fijo.vhd", ("1 + 32 * MEDIO", "1 + 34 * MEDIO"),
                       ("dina <= palabra(15 - k); dinb <= palabra(15 - k);", "if k < 16 then dina <= palabra(15 - k); dinb <= palabra(15 - k); end if;")))
             ok(r, dice(r, "DA2", "más de 16 flancos") and abs(r["trazas"]["dac"][-1][1] - 1.65) < 0.02 and not dice(r, "menos de 16"), r["mensajes"])

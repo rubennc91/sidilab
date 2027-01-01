@@ -1,0 +1,80 @@
+titulo = "Pulsación corta o larga"
+clase = "examen"
+top = "pulsacion"
+enunciado = """
+Un botón, ya sincronizado y sin rebotes, sirve para dos cosas según lo que dure la pulsación.
+
+- El primer ciclo con `boton` a 1 saca al circuito del reposo. Desde el siguiente, cuenta los ciclos que `boton` sigue a 1.
+- Si se suelta antes de contar 5, `corta` vale 1 durante un ciclo.
+- Al contar 5, `larga` vale 1 durante un ciclo, sin esperar a que se suelte. Después no se avisa de nada más hasta la siguiente pulsación.
+- Cada pulsación se mide desde cero.
+- `rst` es asíncrono y activo a nivel alto.
+"""
+vhdl = '''
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity pulsacion is
+  port (clk, rst     : in  std_logic;
+        boton        : in  std_logic;
+        corta, larga : out std_logic);
+end pulsacion;
+
+architecture rtl of pulsacion is
+  constant LARGO : natural := 5;
+  type t_estado is (REPOSO, MIDE, SUELTA);
+  signal estado : t_estado;
+  signal cuenta : unsigned(2 downto 0);
+begin
+  process (clk, rst)
+  begin
+    if rst = '1' then
+      estado <= REPOSO;
+      cuenta <= (others => '0');
+      corta  <= '0';
+      larga  <= '0';
+    elsif rising_edge(clk) then
+      corta <= '0';
+      larga <= '0';
+      case estado is
+        when REPOSO =>
+          if boton = '1' then
+            cuenta <= to_unsigned(0, cuenta'length);
+            estado <= MIDE;
+          end if;
+        when MIDE =>
+          if boton = '0' then
+            corta  <= '1';
+            estado <= REPOSO;
+          elsif cuenta = LARGO - 1 then
+            larga  <= '1';
+            estado <= SUELTA;
+          else
+            cuenta <= cuenta + 1;
+          end if;
+        when SUELTA =>
+          if boton = '0' then
+            estado <= REPOSO;
+          end if;
+      end case;
+    end if;
+  end process;
+end rtl;
+'''
+
+[[fallo]]
+tipo = "ancho"
+cambios = [["signal cuenta : unsigned(2 downto 0);", "signal cuenta : unsigned(1 downto 0);"]]
+marca = ["signal cuenta : unsigned(1 downto 0);", "elsif cuenta = LARGO - 1 then"]
+por_que = "Con 2 bits, `cuenta` va de 0 a 3 y nunca llega a 4 (LARGO - 1): da la vuelta y `larga` no se activa jamás. Hacen falta 3 bits."
+
+[[fallo]]
+tipo = "reset"
+cambios = [["            cuenta <= to_unsigned(0, cuenta'length);\n", ""]]
+marca = ["        when REPOSO =>", "          if boton = '1' then", "            estado <= MIDE;"]
+por_que = "`cuenta` solo se pone a cero con `rst`. La segunda pulsación empieza donde acabó la anterior y se toma por larga antes de tiempo. Ponla a cero al salir de REPOSO."
+
+[cronograma]
+entradas = { rst = "10000000000000", boton = "00111001111111" }
+internas = [["estado", "t_estado"], ["cuenta", "unsigned"]]

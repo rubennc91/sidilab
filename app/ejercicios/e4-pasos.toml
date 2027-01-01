@@ -1,0 +1,73 @@
+titulo = "Motor paso a paso"
+clase = "examen"
+top = "pasos"
+enunciado = """
+Mueve un motor paso a paso de 4 fases, un paso por ciclo de reloj.
+
+- Con `marcha` a 1 y `sentido` a 1, las fases siguen el orden 0001, 0010, 0100, 1000 y vuelta a empezar. Con `sentido` a 0, el orden contrario.
+- Con `marcha` a 0 el motor no avanza y las cuatro fases se apagan.
+- `inicio` vale 1 cuando el motor está en el paso 0, y 0 en los demás.
+- `rst` es asíncrono, activo a nivel alto, y lleva el motor al paso 0.
+"""
+vhdl = '''
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity pasos is
+  port (clk, rst        : in  std_logic;
+        marcha, sentido : in  std_logic;
+        fases           : out std_logic_vector(3 downto 0);
+        inicio          : out std_logic);
+end pasos;
+
+architecture rtl of pasos is
+  signal paso : unsigned(1 downto 0);
+begin
+  process (clk, rst)
+  begin
+    if rst = '1' then
+      paso <= "00";
+    elsif rising_edge(clk) then
+      if marcha = '1' then
+        if sentido = '1' then
+          paso <= paso + 1;
+        else
+          paso <= paso - 1;
+        end if;
+      end if;
+    end if;
+  end process;
+
+  process (paso, marcha)
+  begin
+    fases <= "0000";
+    if marcha = '1' then
+      case paso is
+        when "00"   => fases <= "0001";
+        when "01"   => fases <= "0010";
+        when "10"   => fases <= "0100";
+        when others => fases <= "1000";
+      end case;
+    end if;
+  end process;
+
+  inicio <= '1' when paso = 0 else '0';
+end rtl;
+'''
+
+[[fallo]]
+tipo = "multiple"
+cambios = [["      paso <= \"00\";\n", "      paso  <= \"00\";\n      fases <= (others => '0');\n"]]
+marca = ["      fases <= (others => '0');", "    fases <= \"0000\";"]
+por_que = "`fases` recibe valor en dos procesos. Son dos circuitos peleando por el mismo cable: en simulación sale X y Vivado da el error «multiple drivers». Deja la asignación en un solo proceso."
+
+[[fallo]]
+tipo = "latch"
+cambios = [["inicio <= '1' when paso = 0 else '0';", "inicio <= '1' when paso = 0;"]]
+marca = ["inicio <= '1' when paso = 0;"]
+por_que = "Un `when` sin `else` no dice qué vale la señal en el otro caso, así que se guarda el valor anterior: un latch. Aquí `inicio` se pone a 1 y ya no baja. Añade `else '0'`."
+
+[cronograma]
+entradas = { rst = "1000000000000", marcha = "0111111011110", sentido = "0111111000001" }
+internas = [["paso", "unsigned"]]

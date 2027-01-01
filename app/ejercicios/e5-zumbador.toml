@@ -1,0 +1,84 @@
+titulo = "Zumbador de alarma"
+clase = "examen"
+top = "zumbador"
+enunciado = """
+Mientras `alarma` vale 1, un zumbador suena durante dos tics y calla durante uno.
+
+- `tic` vale 1 un ciclo de cada tres y marca el ritmo. Con `rst` a 1 vale 0.
+- La máquina de estados solo avanza en los flancos de reloj en los que `tic` vale 1.
+- Si `alarma` baja a mitad del pitido, el pitido y su silencio terminan completos.
+- Todo el circuito funciona con un único reloj, `clk`.
+- `rst` es asíncrono y activo a nivel alto.
+"""
+prohibe = [["rising_edge\\s*\\(\\s*(?!clk\\b)\\w+|(?<!clk)'\\s*event|falling_edge", "Todos los registros usan el mismo reloj, clk", "Hay un registro que no usa el flanco de subida de `clk`"]]
+vhdl = '''
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity zumbador is
+  port (clk, rst : in  std_logic;
+        alarma   : in  std_logic;
+        tic      : out std_logic;
+        pitido   : out std_logic);
+end zumbador;
+
+architecture rtl of zumbador is
+  type t_estado is (CALLADO, SUENA1, SUENA2, PAUSA);
+  signal estado : t_estado;
+  signal cuenta : unsigned(1 downto 0);
+  signal pulso  : std_logic;
+begin
+  divisor : process (clk, rst)
+  begin
+    if rst = '1' then
+      cuenta <= "00";
+    elsif rising_edge(clk) then
+      if cuenta = 2 then
+        cuenta <= "00";
+      else
+        cuenta <= cuenta + 1;
+      end if;
+    end if;
+  end process;
+
+  pulso <= '1' when cuenta = 2 else '0';
+  tic   <= pulso;
+
+  maquina : process (clk, rst)
+  begin
+    if rst = '1' then
+      estado <= CALLADO;
+    elsif rising_edge(clk) then
+      if pulso = '1' then
+        case estado is
+          when CALLADO =>
+            if alarma = '1' then estado <= SUENA1; end if;
+          when SUENA1 => estado <= SUENA2;
+          when SUENA2 => estado <= PAUSA;
+          when PAUSA =>
+            if alarma = '1' then estado <= SUENA1; else estado <= CALLADO; end if;
+        end case;
+      end if;
+    end if;
+  end process;
+
+  pitido <= '1' when estado = SUENA1 or estado = SUENA2 else '0';
+end rtl;
+'''
+
+[[fallo]]
+tipo = "sens"
+cambios = [["divisor : process (clk, rst)", "divisor : process (clk)"]]
+marca = ["divisor : process (clk)"]
+por_que = "El reset es asíncrono, pero el proceso no se despierta cuando cambia `rst`: en simulación el reset tiene que esperar al reloj. Un proceso con reset asíncrono lleva `clk` y `rst` en la lista."
+
+[[fallo]]
+tipo = "reloj"
+cambios = [["maquina : process (clk, rst)", "maquina : process (pulso, rst)"], ["    elsif rising_edge(clk) then\n      if pulso = '1' then\n        case estado is", "    elsif rising_edge(pulso) then\n        case estado is"], ["        end case;\n      end if;\n", "        end case;\n"]]
+marca = ["elsif rising_edge(pulso) then", "maquina : process (pulso, rst)"]
+por_que = "`pulso` sale de lógica combinacional y se usa como reloj: puede tener glitches, llega con retraso y el diseño pasa a tener dos relojes. Usa siempre `rising_edge(clk)` y `pulso` como habilitación, con un `if`."
+
+[cronograma]
+entradas = { rst = "1000000000000000", alarma = "0011110000000000" }
+internas = [["cuenta", "unsigned"], ["estado", "t_estado"]]

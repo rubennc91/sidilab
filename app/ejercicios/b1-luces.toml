@@ -1,0 +1,11 @@
+titulo = "Las luces de carrera dan saltos"
+clase = "banco"
+donde = "xdc"
+enunciado = """
+Una luz recorre los 8 LEDs del Pmod 8LD, un paso cada 0,1 ms. Con `SW0` a 0 va de LD0 a LD7; con `SW0` a 1, al revés.
+
+**Lo que pasa:** la luz avanza, pero en algún punto salta a un LED que no toca y luego vuelve.
+
+**Por dónde empezar:** mira en el analizador lógico el orden de `ld[0]` a `ld[7]` y compáralo con el orden en que se encienden los LEDs de la placa.
+"""
+por_que = "El VHDL está bien: en el analizador, `ld` va en orden. Lo que cambia es el pin al que sale cada señal: en el XDC, `ld[2]` y `ld[5]` están intercambiados."

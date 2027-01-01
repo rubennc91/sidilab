@@ -3,6 +3,8 @@ import re, argparse, json, os, sys, threading, traceback, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import motor
 import sesion
+import comprueba
+import ejercicios
 import importa
 
 arg = argparse.ArgumentParser(description="SiDiLab URJC: laboratorio virtual de diseño digital con FPGA")
@@ -81,12 +83,27 @@ class H(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self):
-        if not self.local():
-            return
+        # Sin esto, un fallo corta la conexión y el navegador solo dice «NetworkError»
+        try:
+            if self.local():
+                self.atiende_get()
+        except (BrokenPipeError, ConnectionResetError):
+            pass        # el navegador ha cerrado la página
+        except Exception as e:
+            self.fallo(e)
+
+    def fallo(self, e):
+        traceback.print_exc()
+        try:
+            self.responde(500, {"error": f"Fallo interno de SiDiLab ({type(e).__name__}: {e}). El detalle está en la ventana negra de SiDiLab."})
+        except OSError:
+            pass
+
+    def atiende_get(self):
         ruta = self.path.split("?")[0]
         if ruta == "/":
             self.responde(200, (WEB / "index.html").read_bytes(), "text/html; charset=utf-8")
-        elif ruta in ("/banco.js", "/instrumentos.js", "/rutas.js", "/practicas.js"):
+        elif ruta in ("/banco.js", "/instrumentos.js", "/rutas.js", "/practicas.js", "/ejercicios.js"):
             self.responde(200, (WEB / ruta[1:]).read_bytes(), "text/javascript; charset=utf-8")
         elif re.fullmatch(r"/img/[a-z0-9_]+\.(webp|png|svg)", ruta) and (WEB / ruta[1:]).is_file():
             self.responde(200, (WEB / ruta[1:]).read_bytes(), {"webp": "image/webp", "png": "image/png", "svg": "image/svg+xml"}[ruta.rsplit(".", 1)[1]])
@@ -100,6 +117,8 @@ class H(BaseHTTPRequestHandler):
                 self.responde(200, motor.solucion_guia(q.get("id", [""])[0], q.get("placa", ["zybo"])[0]))
             except motor.ErrorProyecto as e:
                 self.responde(400, {"error": str(e)})
+        elif ruta == "/api/ejercicios":
+            self.responde(200, ejercicios.lista())
         elif ruta == "/api/catalogo":
             self.responde(200, motor.catalogo(A.profesor))
         elif ruta == "/vivado/exportar_sidilab.tcl":
@@ -122,16 +141,17 @@ class H(BaseHTTPRequestHandler):
                     return self.responde(400, {"error": "No hay ninguna actualización que instalar desde aquí."})
                 self.responde(200, {"ok": True})
                 return reinicia_para_actualizar()
-            f = {"/api/simular": motor.simula, "/api/generados": motor.generados,
-                 "/api/plantilla": motor.plantilla, "/api/importa": importa.importa, "/api/sesion/iniciar": sesion.inicia, "/api/sesion/avanzar": sesion.avanza, "/api/sesion/parar": sesion.para, "/api/sesion/pulsa": sesion.pulsa, "/api/interfaz": lambda q: motor.interfaz(q.get("fuentes") if isinstance(q, dict) else None, q.get("top") if isinstance(q, dict) else None)}.get(self.path)
+            f = {"/api/simular": motor.simula, "/api/generados": motor.generados, "/api/vivado": motor.vivado, "/api/comprobar": lambda q: comprueba.comprueba(q.get("proyecto") or {}, q.get("hito")),
+                 "/api/ejercicio": ejercicios.ejercicio, "/api/plantilla": motor.plantilla, "/api/importa": importa.importa, "/api/sesion/iniciar": sesion.inicia, "/api/sesion/avanzar": sesion.avanza, "/api/sesion/parar": sesion.para, "/api/sesion/pulsa": sesion.pulsa, "/api/interfaz": lambda q: motor.interfaz(q.get("fuentes") if isinstance(q, dict) else None, q.get("top") if isinstance(q, dict) else None)}.get(self.path)
             if not f:
                 return self.responde(404, {"error": "No existe"})
             self.responde(200, f(p))
         except (motor.ErrorProyecto, json.JSONDecodeError) as e:
             self.responde(400, {"error": str(e)})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
         except Exception as e:
-            traceback.print_exc()
-            self.responde(500, {"error": f"Fallo interno: {e}"})
+            self.fallo(e)
 
     def log_message(self, *a):
         pass

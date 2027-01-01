@@ -1,0 +1,82 @@
+titulo = "Barrera de un aparcamiento"
+clase = "examen"
+top = "barrera"
+enunciado = """
+Una barrera sube cuando llega un coche y baja cuando el coche se ha ido.
+
+- En reposo está cerrada y los dos motores están parados.
+- Con `coche` a 1, `sube` se pone a 1 hasta que el final de carrera `arriba` vale 1.
+- Abierta, espera parada a que `coche` vuelva a 0. Entonces `baja` se pone a 1 hasta que `abajo` vale 1.
+- Si llega un coche mientras baja, vuelve a subir.
+- `sube` y `baja` nunca están a 1 a la vez.
+- `rst` es asíncrono y activo a nivel alto.
+"""
+vhdl = '''
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity barrera is
+  port (clk, rst              : in  std_logic;
+        coche, arriba, abajo  : in  std_logic;
+        sube, baja            : out std_logic);
+end barrera;
+
+architecture rtl of barrera is
+  type t_estado is (CERRADA, SUBIENDO, ABIERTA, BAJANDO);
+  signal estado, siguiente : t_estado;
+begin
+  process (clk, rst)
+  begin
+    if rst = '1' then
+      estado <= CERRADA;
+    elsif rising_edge(clk) then
+      estado <= siguiente;
+    end if;
+  end process;
+
+  process (estado, coche, arriba, abajo)
+  begin
+    siguiente <= estado;
+    sube <= '0';
+    baja <= '0';
+    case estado is
+      when CERRADA =>
+        if coche = '1' then
+          siguiente <= SUBIENDO;
+        end if;
+      when SUBIENDO =>
+        sube <= '1';
+        if arriba = '1' then
+          siguiente <= ABIERTA;
+        end if;
+      when ABIERTA =>
+        if coche = '0' then
+          siguiente <= BAJANDO;
+        end if;
+      when BAJANDO =>
+        baja <= '1';
+        if coche = '1' then
+          siguiente <= SUBIENDO;
+        elsif abajo = '1' then
+          siguiente <= CERRADA;
+        end if;
+    end case;
+  end process;
+end rtl;
+'''
+
+[[fallo]]
+tipo = "sens"
+cambios = [["process (estado, coche, arriba, abajo)", "process (estado, coche, abajo)"]]
+marca = ["process (estado, coche, abajo)"]
+por_que = "El proceso lee `arriba`, pero no se despierta cuando cambia: en simulación la barrera no se entera de que ha llegado arriba. La síntesis sí lo tiene en cuenta, así que la placa y la simulación no harían lo mismo. Añade `arriba` a la lista o escribe `process (all)`."
+
+[[fallo]]
+tipo = "latch"
+cambios = [["    sube <= '0';\n    baja <= '0';\n", "    sube <= '0';\n"], ["      when CERRADA =>\n", "      when CERRADA =>\n        baja <= '0';\n"]]
+marca = ["    sube <= '0';", "        baja <= '0';", "        baja <= '1';"]
+por_que = "`baja` solo recibe valor en CERRADA y en BAJANDO. En los otros estados tiene que recordar el último, y eso es un latch: si llega un coche mientras baja, `sube` y `baja` quedan a 1 a la vez. Dale un valor por defecto al principio del proceso, como a `sube`."
+
+[cronograma]
+entradas = { rst = "1000000000000", coche = "0011111000000", arriba = "0000010000000", abajo = "1111000000110" }
+internas = [["estado", "t_estado"]]

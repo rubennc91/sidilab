@@ -11,7 +11,7 @@ AQUI = Path(__file__).resolve().parent
 GUION = AQUI / "prueba_motor.py"
 
 
-MODULOS = {"motor", "json", "re", "importa", "CO", "base64", "placas", "io", "os", "zipfile", "time", "math", "Path", "sys", "copy", "tempfile", "threading", "zlib"} | set(dir(builtins))
+MODULOS = {"motor", "comprueba", "ejercicios", "latches", "json", "re", "importa", "CO", "base64", "placas", "io", "os", "zipfile", "time", "math", "Path", "sys", "copy", "tempfile", "threading", "zlib"} | set(dir(builtins))
 SOLO_LEEN = {"startswith", "endswith", "replace", "split", "splitlines", "index", "find", "count", "strip", "rstrip", "lstrip", "join", "items", "keys", "values", "get",
              "format", "encode", "decode", "read_text", "read_bytes", "is_dir", "is_file", "exists", "lower", "upper", "copy", "deepcopy", "search", "findall", "sub", "loads", "dumps"}
 

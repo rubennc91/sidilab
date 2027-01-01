@@ -310,7 +310,7 @@ class Sesion:
         g = p["gen"]
         self._p = p
         tmp = self.d / f"vivo.{threading.get_ident()}.tmp"
-        tmp.write_text(" ".join(map(str, [p["sw"], 0, 0, 0, 0, *g[0], *g[1], p["psw"], p["enc"]["sw"], getattr(self, "mascara", 0), *p["sens"], (p["mic"] - 1) if p["mic"] and p["salida"][p["mic"] - 1] else -1, getattr(self, "giro", 0)])))
+        tmp.write_text(" ".join(map(str, [p["sw"], 0, 0, 0, 0, *g[0], *g[1], p["psw"], p["enc"]["sw"], getattr(self, "mascara", 0), *p["sens"], (p["mic"] - 1) if p["mic"] and p["salida"][p["mic"] - 1] else -1, getattr(self, "giro", 0), p.get("real", 0)])))
         os.replace(tmp, self.d / "vivo.txt")
 
     def _tramo(self, p, ms):

@@ -2,6 +2,10 @@
    A* en una rejilla: cada paso cuesta 1, cada giro más, atravesar un objeto mucho más (se permite si no hay otra salida),
    ir encima de otro cable (salvo si comparten extremo) bastante y cruzarlo un poco. Así los cables rodean los objetos,
    no se montan unos sobre otros y se cruzan lo menos posible. */
+/* Petición al servidor. Si no contesta, cada navegador da un texto distinto («Failed to fetch», «NetworkError…»): aquí se explica.
+   Con «datos», comprueba además la respuesta y devuelve el JSON o lanza el error que explica el servidor. */
+async function trae(u,o,datos){let r;try{r=await fetch(u,o)}catch{throw Error('SiDiLab no responde. Comprueba que su ventana negra sigue abierta; si se ha cerrado, vuelve a abrir SiDiLab y recarga la página')}
+ if(!datos)return r;let j;try{j=await r.json()}catch{throw Error(`respuesta no válida del servidor (código ${r.status})`)}if(!r.ok)throw Error(j.error||`error ${r.status} del servidor`);return j}
 function enrutador(W, H, g) {
   const C = Math.ceil(W / g) + 1, F = Math.ceil(H / g) + 1, N = C * F;
   const obs = new Uint8Array(N), ocH = new Map(), ocV = new Map();

@@ -6,10 +6,13 @@ Laboratorio virtual de diseño digital con FPGA. Con la **Zybo Z7-10** (Zynq-700
 
 - **Cuatro itinerarios de guías** con cuestionarios autocorregidos: solo hardware (H1 a H15), solo software (S1 a S12), diseño mixto hardware/software (M1 a M10) y Nexys 4 (N1 a N10). El menú marca el progreso de cada guía, y los bloques de código tienen un botón para copiarlos.
 - **Pmods simulados:** AD1 (ADC), DA2 (DAC), SSD (display), 8LD (LEDs), BTN (pulsadores), SWT (interruptores), KYPD (teclado), ENC (encoder), HB5 (motor), CLS y OLED (pantallas) y ACL2 (acelerómetro).
+- **«Encuentra el error»:** diez ejercicios que se corrigen solos. En seis hay que localizar los fallos de un VHDL, corregirlo y completar su cronograma; en cuatro, averiguar midiendo por qué no funciona un montaje.
+- **Comprobar las prácticas:** en las del AD1 y el DA2, un botón simula tu proyecto y dice qué cumple y qué ha medido en cada uno de los tres primeros hitos.
+- **Como en la placa:** si quieres, el AD1 y el DA2 simulan también el ruido y los errores de los convertidores reales. SiDiLab avisa si no se respeta su protocolo y si tu VHDL crea un latch.
 - **Periféricos de la placa:** salida HDMI en la Zybo; monitor VGA, teclado PS/2, sensores y audio en las Nexys.
 - **Trazas:** el analizador lógico descarga las señales en VCD (para GTKWave y otros visores) o en CSV.
 - **Importar de Vivado:** convierte un proyecto de Vivado, con block design o RTL, en un proyecto de SiDiLab. La aplicación da el script `exportar_sidilab.tcl` que prepara los ficheros. De los IP de Xilinx, admite el procesador, los de interconexión y reset, el AXI GPIO y el AXI Timer.
-- **Llevarlo a la placa real:** «Descargar ficheros» deja el VHDL, el XDC y el C listos para Vivado y Vitis.
+- **Llevarlo a la placa real:** «Llevar a Vivado» descarga tus ficheros con un script Tcl que monta en Vivado el mismo diseño; «Descargar ficheros» deja el VHDL, el XDC y el C sueltos.
 
 ## Instalar en Windows
 

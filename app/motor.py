@@ -1,7 +1,9 @@
 """Motor de SiDiLab: convierte el diagrama y las fuentes del alumno en una simulacion PS + PL."""
-import functools, hashlib, json, os, re, shutil, subprocess, tempfile, threading
+import functools, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 import componentes as CO
+import exporta as EX
+import latches
 import placas
 
 AQUI = Path(__file__).resolve().parent
@@ -257,7 +259,7 @@ def revisa(p):
     se = ins.get("sens") or {}
     mic = int(_num(ins.get("mic", 1), 0, 2, "Lo que oye el micrófono (0 nada, 1 CH1, 2 CH2)"))
     sens = [_num(se.get("x", 0), -90, 90, "Inclinación X (grados)"), _num(se.get("y", 0), -90, 90, "Inclinación Y (grados)"), _num(se.get("temp", 25), -40, 125, "Temperatura (°C)")]
-    return dict(rx=rx, teclado=sorted(teclado), sens=sens, mic=mic, salida=salida, cab=cab, btn=btn, rebotes=int(bool(ins.get("rebotes"))), pbtn=pbtn, kypd=kypd, enc=enc, psw=int(_num(ins.get("psw", 0), 0, 15, "Interruptores del Pmod SWT")), bloques=bloques, con=con, fuentes=fuentes, gen=gen, sw=int(_num(ins.get("sw", 0), 0, (1 << len(SW)) - 1, "Interruptores")),
+    return dict(rx=rx, teclado=sorted(teclado), sens=sens, mic=mic, salida=salida, cab=cab, btn=btn, rebotes=int(bool(ins.get("rebotes"))), real=int(bool(ins.get("real"))), pbtn=pbtn, kypd=kypd, enc=enc, psw=int(_num(ins.get("psw", 0), 0, 15, "Interruptores del Pmod SWT")), bloques=bloques, con=con, fuentes=fuentes, gen=gen, sw=int(_num(ins.get("sw", 0), 0, (1 << len(SW)) - 1, "Interruptores")),
                 baudios=int(_num(ins.get("baudios", 115200), 300, 3_000_000, "Velocidad del terminal (baudios)")), placa=PLACA["id"],
                 ms=_num(ins.get("ms", 3), 0.1, MS_MAX, "Duración (ms)"), propios=propios, orden=[b for b in orden if b in propios],
                 fclk=int(round(fclk * 1e6)), rtl=rtl, cpu=CPU in bloques, D=None)
@@ -1160,11 +1162,13 @@ def compila_pl(p, ips, res):
     cab = genera_cabecera(p, ips)
     h = hashlib.sha256()
     for x in (json.dumps([vhd, ila], sort_keys=True), cab, (AQUI/"nativo/puente.cpp").read_text(), (AQUI/"nativo/pmods.h").read_text(), str(RENODE),
-              Path(__file__).read_text(), (AQUI/"componentes.py").read_text(),      # el motor también: cambia cómo se genera la PL
+              Path(__file__).read_text(), (AQUI/"componentes.py").read_text(), (AQUI/"latches.py").read_text(),      # el motor también: cambia cómo se genera la PL
               (NEORV32 / "rtl/core/neorv32_package.vhd").read_text() if p.get("cpu") else ""):
         h.update(x.encode())
     d = CACHE / "pl" / h.hexdigest()[:24]
+    avl = d / "latches.json"
     if (d / "libpl.so").exists():
+        res["mensajes"] += json.loads(avl.read_text(encoding="utf-8")) if avl.exists() else []     # el aviso sale también si ya estaba compilado
         return d / "libpl.so"
     CACHE.joinpath("pl").mkdir(parents=True, exist_ok=True)
     for viejo in sorted(CACHE.joinpath("pl").iterdir(), key=lambda x: x.stat().st_mtime)[:-20]:
@@ -1173,21 +1177,30 @@ def compila_pl(p, ips, res):
     for n, t in vhd.items():
         (d / n).write_text(CO.abs_entero(t), encoding="utf-8")
     ns = list(vhd)
-    sal, rc = "", 0
-    if p.get("cpu"):     # la biblioteca neorv32, en la misma carpeta de trabajo
-        sal, rc = _corre(["ghdl", "-a", *GHDL, "--work=neorv32", *fuentes_neorv32()], d, 120)
-    if rc == 0:
-        s2, rc = _corre(["ghdl", "-i", *GHDL, *ns], d, 30); sal += s2
-    if rc == 0:
-        s2, rc = _corre(["ghdl", "-m", *GHDL, "sistema"], d, 120); sal += s2
+    # WSL corrige su reloj cada 30 s y a veces salta hacia atrás. GHDL compara las horas de lo que ha analizado, así que un salto a
+    # mitad deja unidades «obsoletas» y da un error falso («is obsoleted by»): se borra su biblioteca y se repite todo el paso.
+    for vez in range(4):
+        sal, rc, err = "", 0, ""
+        if p.get("cpu"):     # la biblioteca neorv32, en la misma carpeta de trabajo
+            sal, rc = _corre(["ghdl", "-a", *GHDL, "--work=neorv32", *fuentes_neorv32()], d, 120)
+        if rc == 0:
+            s2, rc = _corre(["ghdl", "-i", *GHDL, *ns], d, 30); sal += s2
+        if rc == 0:
+            s2, rc = _corre(["ghdl", "-m", *GHDL, "sistema"], d, 120); sal += s2
+        if rc == 0:
+            with open(d / "sistema.v", "wb") as f:
+                q = subprocess.run(["ghdl", "synth", *GHDL, "--out=verilog", "sistema"], cwd=d, stdout=f, stderr=subprocess.PIPE, timeout=120)
+            err = q.stderr.decode("utf-8", "replace")
+        if vez == 3 or "is obsoleted by" not in sal + err:
+            break
+        for x in (*d.glob("*.cf"), *d.glob("*.o")):
+            x.unlink()
     # La ILA queda sin entidad a propósito (caja negra): sus avisos de «not bound» no le dicen nada al alumno
     sin_ila = lambda ms: [m for m in ms if not ((ila or p.get("cpu")) and re.search(r'(ila|rgb2dvi|neorv32_imem)\w*"? is not bound|^\(in default configuration', m["texto"], re.I))
                           and not (p.get("cpu") and m["nivel"] in ("aviso", "info") and str(m.get("fichero", "")).lower().startswith(("neorv32_", "sidilab_neorv32")))]
     msg = afina_vhdl(sin_ila(_mensajes(sal, "VHDL", d)), vhd)
     if rc == 0:
-        with open(d / "sistema.v", "wb") as f:
-            q = subprocess.run(["ghdl", "synth", *GHDL, "--out=verilog", "sistema"], cwd=d, stdout=f, stderr=subprocess.PIPE, timeout=120)
-        err = q.stderr.decode("utf-8", "replace"); rc = q.returncode; msg += afina_vhdl(sin_ila(_mensajes(err, "VHDL", d)), vhd)
+        rc = q.returncode; msg += afina_vhdl(sin_ila(_mensajes(err, "VHDL", d)), vhd)
         bid = [s[:-2] for _, s, _, _, dr in digitales(ips, p) if dr == "inout"]
         if rc == 0 and bid:
             (d / "sistema.v").write_text(abre_inout((d / "sistema.v").read_text(encoding="utf-8"), bid), encoding="utf-8")
@@ -1197,6 +1210,9 @@ def compila_pl(p, ips, res):
             msg.append(dict(nivel="error", origen="VHDL", texto="GHDL ha fallado por dentro al sintetizar tu diseño: tu VHDL puede ser correcto. "
                             "Escribe de otra forma esta zona (por ejemplo, una tabla de dos dimensiones como varias tablas o un case).",
                             **(dict(fichero=m[-1][0], linea=int(m[-1][1]), col=int(m[-1][2])) if m else {})))
+    if rc == 0:
+        la = latches.mensajes((d / "sistema.v").read_text(encoding="utf-8"), set(vhd) - {"sistema.vhd"})
+        avl.write_text(json.dumps(la, ensure_ascii=False), encoding="utf-8"); msg += la
     if rc == 0 and ila:
         rc = _sintetiza_ila(d, ila, msg)
     res["mensajes"] += msg
@@ -1461,7 +1477,7 @@ def prepara(p, ips, so, elf, d, ruta, final):
         *p["enc"]["giro"], *p["enc"]["btn"], p["enc"]["sw"], *(pin("cls", n) for n in ("SS", "MOSI", "SCK")), *(pin("oled", n) for n in ("CS", "SDIN", "SCLK", "DC", "RES", "VBATC", "VDDC")), *(pin("hb5", n) for n in ("DIR", "EN")), p.get("rebotes", 0),
         p["baudios"], len(p["btn"]), *(x for b in p["btn"] for x in b), len(dev["_placa"]["led"]), *dev["_placa"]["led"], *dev["_placa"]["seg"], dev["_placa"]["utx"], *dev["_placa"]["vga"], dev["_placa"]["hdmi"],
         *dev["_placa"]["acl"], *(pin("acl2", n) for n in ("CS", "SCLK", "MOSI")), *p["sens"], *dev["_placa"]["aud"], *dev["_placa"]["mic"],
-        (p["mic"] - 1) if p["mic"] and p["salida"][p["mic"] - 1] else -1, *dev["_placa"]["tmp"]])))
+        (p["mic"] - 1) if p["mic"] and p["salida"][p["mic"] - 1] else -1, *dev["_placa"]["tmp"], p.get("real", 0)])))
     n = max(1, len(irqs(p, ips)))
     gic = ("0 -> gic@29" if n == 1 else f"[0-{n-1}] -> gic@[29-{28+n}]")
     fin = max([b for b, _ in mapa_axi(p, ips)] + [BASE_AXI + 0x20000]) + 0x10000 - BASE_AXI   # hasta el último IP
@@ -1647,7 +1663,7 @@ def protocolo(txt, ips, dev, res, sm, antes=None):
             if ab and not a.get("abierta"):
                 sm("aviso", f"Pmod {n}: {cs} sigue a 0 después de 16 flancos y SCLK no para. Sube {cs} al terminar cada trama: " + ("cada conversión empieza al bajar CS." if n == "AD1" else "el DAC solo coge un dato nuevo cada vez que SYNC baja."))
             if ap > a.get("apagadas", 0):
-                sm("aviso", f"Pmod DA2: {_tramas(ap - a.get('apagadas', 0))} con los bits de apagado PD1 PD0 (bits 13 y 12) distintos de 00, y el DAC apaga su salida (0 V). La última palabra fue {pal >> 14:02b} {pal >> 12 & 3:02b} {pal & 0xfff:012b}: deben ir dos bits a 0, PD1 PD0 = 00 y los 12 bits del dato.")
+                sm("aviso", f"Pmod DA2: {_tramas(ap - a.get('apagadas', 0))} con los bits de apagado PD1 PD0 (bits 13 y 12) distintos de 00, y el DAC apaga su salida: cae a 0 V o, en alta impedancia (11), se queda un rato en la última tensión. La última palabra fue {pal >> 14:02b} {pal >> 12 & 3:02b} {pal & 0xfff:012b}: deben ir dos bits a 0, PD1 PD0 = 00 y los 12 bits del dato.")
             continue
         if x[0] == "PROTO" and len(x) == 6:
             n, tr, co, ra, f = x[1], *map(int, x[2:5]), float(x[5])
@@ -1904,6 +1920,19 @@ def generados(proyecto):
     if "ps7" in p["bloques"]:
         r.update(cabeceras())
     return r
+
+
+@con_placa
+def vivado(proyecto):
+    """«Llevar a Vivado»: {ruta en el .zip: texto} con crear_proyecto.tcl y las cabeceras para Vitis."""
+    p = revisa(proyecto); ips = activas(p); m = dict(mensajes=[])
+    try:
+        diseno(p, m)
+        return dict(ok=True, ficheros={"crear_proyecto.tcl": EX.tcl(p, ips, sys.modules[__name__]), **EX.vitis(p, ips, sys.modules[__name__])}, mensajes=m["mensajes"])
+    except EX.NoExporta as e:
+        return dict(ok=False, mensajes=[dict(nivel="error", origen="Vivado", texto=str(e))])
+    except Fallo:
+        return dict(ok=False, mensajes=m["mensajes"])
 
 
 def plantilla(q):

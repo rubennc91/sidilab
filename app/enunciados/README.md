@@ -41,6 +41,12 @@ Una práctica es un proyecto guiado y largo, de varias sesiones, que se resuelve
 
 Un reto es corto, de una sesión o menos, y parte de un proyecto que ya funciona. Lleva: **Contexto**, **Objetivo** (una frase), **Punto de partida**, **Especificación**, **Pistas** (opcionales, de menos a más), **Cómo se comprueba**, **Cuestionario** y **Para ir más allá**.
 
+## Comprobación automática de un hito
+
+Una línea `:::comprueba <id> hito N` y otra `:::` ponen el botón «Comprobar hito N». Simula el proyecto abierto y dice qué cumple y qué ha medido, sin la causa ni una nota. Las comprobaciones están en `app/comprueba.py`: `da2-1`, `da2-2`, `da2-3`, `ad1-1`, `ad1-2` y `ad1-3`. El hito de VHDL se prueba con un programa propio, para que un fallo del C del alumno no parezca del controlador. Para añadir otra, escribe su función y apúntala en `HITOS`.
+
+Para una defensa o un examen, añade `"defensa": true` al principio del fichero del proyecto (`.sidilab.json`): con ese proyecto abierto, el botón no da resultados.
+
 ## Cómo escribir un cuestionario
 
 El cuestionario va entre `:::test Título` y `:::`. Cada pregunta empieza por `?`.

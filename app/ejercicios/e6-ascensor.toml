@@ -1,0 +1,91 @@
+titulo = "Ascensor de cuatro plantas"
+clase = "examen"
+top = "ascensor"
+enunciado = """
+Lleva un ascensor de la planta 0 a la 3.
+
+- Parado, si `destino` no es la planta actual, guarda el destino y arranca: `sube` o `baja` se ponen a 1.
+- `llegada` vale 1 durante un ciclo cada vez que la cabina pasa por una planta nueva. En ese momento `piso` cambia en una unidad.
+- Al llegar a la planta guardada, el ascensor se para. Los cambios de `destino` durante el viaje no cuentan.
+- `rst` es asíncrono, activo a nivel alto, y deja el ascensor parado en la planta 0.
+
+Este código tiene tres fallos y uno de ellos impide compilar.
+"""
+vhdl = '''
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity ascensor is
+  port (clk, rst   : in  std_logic;
+        destino    : in  std_logic_vector(1 downto 0);
+        llegada    : in  std_logic;
+        sube, baja : out std_logic;
+        piso       : out std_logic_vector(1 downto 0));
+end ascensor;
+
+architecture rtl of ascensor is
+  type t_estado is (PARADO, SUBIENDO, BAJANDO);
+  signal estado : t_estado;
+  signal planta, meta : unsigned(1 downto 0);
+begin
+  process (clk, rst)
+  begin
+    if rst = '1' then
+      estado <= PARADO;
+      meta   <= "00";
+      planta <= "00";
+    elsif rising_edge(clk) then
+      case estado is
+        when PARADO =>
+          meta <= unsigned(destino);
+          if unsigned(destino) > planta then
+            estado <= SUBIENDO;
+          elsif unsigned(destino) < planta then
+            estado <= BAJANDO;
+          end if;
+        when SUBIENDO =>
+          if llegada = '1' then
+            planta <= planta + 1;
+            if planta + 1 = meta then
+              estado <= PARADO;
+            end if;
+          end if;
+        when BAJANDO =>
+          if llegada = '1' then
+            planta <= planta - 1;
+            if planta - 1 = meta then
+              estado <= PARADO;
+            end if;
+          end if;
+      end case;
+    end if;
+  end process;
+
+  sube <= '1' when estado = SUBIENDO else '0';
+  baja <= '1' when estado = BAJANDO else '0';
+  piso <= std_logic_vector(planta);
+end rtl;
+'''
+
+[[fallo]]
+tipo = "reset"
+cambios = [["      planta <= \"00\";\n", ""]]
+marca = ["    if rst = '1' then", "      estado <= PARADO;\n      meta", "      meta   <= \"00\";"]
+por_que = "`planta` es un registro y no aparece en el reset: al arrancar vale U en simulación y nadie la pone nunca a 0. Todo registro que deba empezar con un valor conocido va en la rama del reset."
+
+[[fallo]]
+tipo = "senal"
+cambios = [["if planta + 1 = meta then", "if planta = meta then"], ["if planta - 1 = meta then", "if planta = meta then"]]
+marca = ["if planta = meta then"]
+por_que = "`planta <= planta + 1` no tiene efecto hasta que termina el proceso: en la línea siguiente `planta` todavía es la planta anterior y el ascensor se pasa de largo. Compara con el valor que va a tener."
+
+[[fallo]]
+tipo = "tipo"
+cambios = [["piso <= std_logic_vector(planta);", "piso <= planta;"]]
+marca = ["piso <= planta;"]
+por_que = "`planta` es `unsigned` y `piso` es `std_logic_vector`: son tipos distintos y VHDL no convierte solo. Escribe `std_logic_vector(planta)`."
+
+[cronograma]
+entradas = { rst = "10000000000000", destino = "00222000000000", llegada = "00001010001010" }
+internas = [["estado", "t_estado"], ["meta", "unsigned"]]

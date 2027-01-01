@@ -1,0 +1,11 @@
+titulo = "Un tono desafinado"
+clase = "banco"
+donde = "vhdl"
+enunciado = """
+El generador saca una onda cuadrada por el pin 1 de JC. `SW1` y `SW0` eligen el tono: 1 kHz (0), 2 kHz (1), 4 kHz (2) y 5 kHz (3).
+
+**Lo que pasa:** a simple vista los cuatro tonos funcionan, pero uno no tiene la frecuencia que debe.
+
+**Por dónde empezar:** conecta la sonda del osciloscopio al pin 1 de JC y su masa a GND. Mide la frecuencia de los cuatro tonos y calcula cuántos ciclos de 125 MHz dura medio periodo de cada uno.
+"""
+por_que = "El tono de 4 kHz mide 3,782 kHz. Medio periodo son 125 MHz / (2 · 4 kHz) = 15 625 ciclos, y en la tabla `MEDIO` pone 16 525: dos cifras bailadas."

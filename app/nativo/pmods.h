@@ -2,17 +2,36 @@
 #pragma once
 #include <cstdint>
 #include <cmath>
-struct Ad7476a { bool cs=1,sck=1; int k=16; uint16_t w=0; bool sd=0;
-  void step(bool ncs,bool nsck,double v,double vdd=3.3){
-    if(cs&&!ncs){ double c=v/vdd*4096.0+1e-6; w=c<0?0:c>4095?4095:(uint16_t)c; k=0; }   // muestreo al bajar CS; 4 ceros + 12 bits
+// Opción «real» (instrumentos.real): errores medidos en una Zybo Z7-10 con el DA2 unido al AD1. La medida es de la cadena
+// completa y no separa los dos convertidores: el error de cada código se pone en el DA2 y el ruido, en el AD1. Error en LSB
+// (3,3 V / 4096) por canal: el A, con 17 códigos y 16 lecturas de cada uno; el B, con 5 códigos y una lectura (los extremos se
+// mantienen). Entre puntos, recta. Ruido gaussiano de 0,2 LSB eficaces: el que mejor explica la dispersión de las lecturas.
+struct Real { static constexpr double RUIDO=0.2;
+  static double dac(int canal,int c){ static const double A[17]={3.5,4.2,2.9,4.5,0.9,1.1,0.7,0.3,1.9,0.9,-1.5,0,0.5,-0.7,-2.9,-1.5,-1.7};
+    static const double B[7][2]={{0,1.5},{100,1.5},{700,-0.5},{1000,2.5},{2500,2.5},{3500,-5.5},{4095,-5.5}};
+    if(!canal){ int i=c>>8; double f=(c-256*i)/(i<15?256.0:255.0); return A[i]+(A[i+1]-A[i])*f; }
+    int i=0; while(i<5&&c>B[i+1][0]) i++; return B[i][1]+(B[i+1][1]-B[i][1])*(c-B[i][0])/(B[i+1][0]-B[i][0]); }
+  uint64_t s; explicit Real(uint64_t semilla):s(semilla){}      // xorshift64*: la misma simulación da siempre las mismas lecturas
+  double u(){ s^=s>>12; s^=s<<25; s^=s>>27; return ((s*0x2545F4914F6CDD1DULL)>>11)*0x1p-53; }
+  double ruido(){ return RUIDO*std::sqrt(-2*std::log(1-u()))*std::cos(2*M_PI*u()); } };
+// AD7476A: SDATA cambia un tiempo después de la bajada de SCLK. En una Zybo Z7-10 a 50 MHz se ve siempre un ciclo más tarde
+// (entre 20 y 40 ns con el cable y las patillas; el fabricante da 40 ns como máximo): se toman 30 ns. «h» guarda los últimos valores.
+struct Ad7476a { bool cs=1,sck=1; int k=16; uint16_t w=0; bool sd=0; uint32_t h=0;
+  void step(bool ncs,bool nsck,double v,double vdd,double dt,Real* real=nullptr){ int n=(int)(30e-9/dt+1e-6); if(n>31) n=31;
+    if(cs&&!ncs){ double c=v/vdd*4096.0+1e-6+(real?real->ruido():0); w=c<0?0:c>4095?4095:(uint16_t)c; k=0; }   // muestreo al bajar CS; 4 ceros + 12 bits
     else if(!ncs&&sck&&!nsck&&k<16) k++;
-    if(ncs) k=16; sd=k<16&&((w>>(15-k))&1); cs=ncs; sck=nsck; } };
-// DAC121S101: la palabra es 2 bits sin uso, PD1 PD0 (bits 13-12) y 12 de dato. PD distinto de 00 apaga la salida
-// (a GND por 1 kΩ o 100 kΩ, o en alta impedancia): aquí, 0 V. «apagadas» cuenta esas tramas y «palabra» guarda la última.
-struct Dac121s101 { bool sy=1,sck=1; int k=16; uint16_t sh=0; double v=0; long n=0,apagadas=0; int palabra=-1;
-  void step(bool nsy,bool nsck,bool din,double va=3.3){
+    if(ncs) k=16; h=h<<1|(k<16&&((w>>(15-k))&1)); sd=(h>>n)&1; cs=ncs; sck=nsck; } };
+// DAC121S101: la palabra es 2 bits sin uso, PD1 PD0 (bits 13-12) y 12 de dato. PD distinto de 00 apaga la salida: 01 la une
+// a GND por 1 kΩ, 10 por 100 kΩ y 11 la deja en alta impedancia. La tensión «vc» se descarga entonces por la capacidad de la
+// salida: unos 47 pF, medidos en una Zybo Z7-10 con el DA2 unido al AD1 (con 100 kΩ, 4,7 us). En alta impedancia solo hay
+// fugas (del orden de 10 ms). «v» es la tensión que se guarda en las trazas: durante la descarga cambia a saltos de 10 mV.
+// «apagadas» cuenta esas tramas y «palabra» guarda la última.
+struct Dac121s101 { bool sy=1,sck=1; int k=16; uint16_t sh=0; double v=0,vc=0,q=1; long n=0,apagadas=0; int palabra=-1;
+  void step(bool nsy,bool nsck,bool din,double dt,double va=3.3,int real=-1){   // real: canal (0 A, 1 B) cuyos errores se aplican, o -1
+    if(q<1&&vc>0){ vc*=q; if(vc<0.0005) vc=0; if(vc==0||v-vc>=0.01) v=vc; }
     if(sy&&!nsy){k=0;sh=0;}
-    else if(!nsy&&sck&&!nsck&&k<16){ sh=(uint16_t)(sh<<1|din); if(++k==16){ if(((sh>>12)&3)==0) v=(sh&0xfff)/4096.0*va; else { v=0; apagadas++; palabra=sh; } n++; } }
+    else if(!nsy&&sck&&!nsck&&k<16){ sh=(uint16_t)(sh<<1|din); if(++k==16){ int pd=(sh>>12)&3;
+      if(!pd){ q=1; int c=sh&0xfff; v=vc=(c+(real<0?0:Real::dac(real,c)))/4096.0*va; } else { q=std::exp(-dt/(pd==1?47e-9:pd==2?4.7e-6:10e-3)); apagadas++; palabra=sh; } n++; } }
     sy=nsy; sck=nsck; } };
 // Pmod CLS: pantalla de 2 x 16 caracteres con un microcontrolador que recibe bytes por SPI (modo 0: MOSI se lee al
 // subir SCK, primero el bit de más peso, con SS a 0) y órdenes de escape ESC [ <números> <letra>. Cada línea guarda

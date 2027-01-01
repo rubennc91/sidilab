@@ -1,0 +1,12 @@
+titulo = "El marcador no cuenta"
+clase = "banco"
+donde = "montaje"
+vale = "xdc"          # también se arregla cambiando el XDC
+enunciado = """
+Un marcador de baloncesto: `BTN0`, `BTN1` y `BTN2` del Pmod BTN suman 1, 2 y 3 puntos y `BTN3` lo pone a cero. Los puntos se ven en binario en el Pmod 8LD.
+
+**Lo que pasa:** por mucho que se pulse, el marcador sigue a 0.
+
+**Por dónde empezar:** sigue la señal desde el botón. Mira con el osciloscopio en qué pin del conector JD aparece la pulsación y busca en el XDC en qué pin la espera el diseño.
+"""
+por_que = "El XDC espera los botones en la fila de abajo de JD (pines 7 a 10) y el Pmod BTN está en la de arriba (pines 1 a 4). Se arregla cambiándolo de fila o cambiando los pines en el XDC."

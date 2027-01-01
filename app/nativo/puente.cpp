@@ -36,9 +36,10 @@ static struct { int reb=0; Canal g[2]; int src[2]={-1,-1}; int sw=0; double btn[
   int ole[7]={-1,-1,-1,-1,-1,-1,-1};
   int hb5[2]={-1,-1};   // HB5: DIR y EN   // OLED: CS, SDIN, SCLK, D/C, RES, VBATC y VDDC   // bits de DIGITALES() que llegan a SS, MOSI y SCK del CLS
   unsigned viv=0;   // botones sujetos en vivo: bits 0-3 BTN, 4-7 Pmod BTN, 8-23 teclas del KYPD, 24 BTN del ENC
+  int real=0;       // errores y ruido medidos en la placa para el AD1 y el DA2 (Real, en pmods.h)
   int envd=0;       // detenciones del ENC giradas a mano en «Continuo» (acumuladas; negativo: antihorario)
 } C;
-static Ad7476a a0,a1;
+static Ad7476a a0,a1; static Real r0{0x9E3779B97F4A7C15ULL}, r1{0xD1B54A32D192ED03ULL};
 // ILA: cambios de cada sonda en ila.csv; transacciones AXI en axi.csv
 static FILE *fi=nullptr,*fx=nullptr; static uint64_t ilap[NILA>0?NILA:1];
 // Sesión continua: motor/sesion.py cambia interruptores y generador escribiendo vivo.txt entre tramos
@@ -66,7 +67,7 @@ static void oled_escribe(){ static char a[1100]; char e[1100]; ol.imagen(e,ol_vi
 static Motor mo; static FILE* fm=nullptr;
 static void hb5_informe(FILE* f){ if(C.hb5[0]>=0||C.hb5[1]>=0) fprintf(f,"HB5X,%ld\n",mo.dir_en); }
 static void cls_informe(FILE* f){ if(C.cls[0]>=0||C.cls[2]>=0) fprintf(f,"PROTO,CLS,%ld,%ld,%ld,%.0f\n",cl.bytes,cl.cortos,cl_rap,cl_f); }
-static double fuente(int s,double seg){ return s<0?0 : s<2?C.g[s].v(seg) : s==2?da.v:db.v; }
+static double fuente(int s,double seg){ return s<0?0 : s<2?C.g[s].v(seg) : s==2?da.vc:db.vc; }
 static bool patilla(int n,unsigned d,bool reposo){ return C.pin[n]<0 ? reposo : (d>>C.pin[n])&1; }
 // Devuelve si ha cambiado alguna entrada: solo entonces hace falta volver a evaluar el modelo.
 static unsigned dcur;   // salidas de la FPGA en este ciclo (para el teclado, que une filas y columnas)
@@ -198,8 +199,8 @@ static int entv[256]; static bool entradas(double s){ double ms=s*1e3; bool camb
 static bool hay_ad1, hay_da2, hay_cls, hay_oled, hay_hb5;   // los modelos de los Pmod solo se calculan si les llega alguna señal
 static void ev(){ t->eval();
   if(t->zl_clk&&t->zl_rst_n){ cyc++; double s=cyc/FCLK; unsigned d=DIGITALES(); dcur=d;
-    if(hay_da2){ bool sy=patilla(2,d,1),ck=patilla(3,d,1); da.step(sy,ck,patilla(4,d,0),VDD); db.step(sy,ck,patilla(5,d,0),VDD); v2.step(sy,ck); }
-    if(hay_ad1){ bool cs=patilla(0,d,1),ck=patilla(1,d,1); a0.step(cs,ck,fuente(C.src[0],s),VDD); a1.step(cs,ck,fuente(C.src[1],s),VDD); v1.step(cs,ck); }
+    if(hay_da2){ bool sy=patilla(2,d,1),ck=patilla(3,d,1); da.step(sy,ck,patilla(4,d,0),1/FCLK,VDD,C.real?0:-1); db.step(sy,ck,patilla(5,d,0),1/FCLK,VDD,C.real?1:-1); v2.step(sy,ck); }
+    if(hay_ad1){ bool cs=patilla(0,d,1),ck=patilla(1,d,1); a0.step(cs,ck,fuente(C.src[0],s),VDD,1/FCLK,C.real?&r0:nullptr); a1.step(cs,ck,fuente(C.src[1],s),VDD,1/FCLK,C.real?&r1:nullptr); v1.step(cs,ck); }
     if(hay_cls){ bool ss=C.cls[0]<0?1:(d>>C.cls[0])&1, ck=C.cls[2]<0?0:(d>>C.cls[2])&1;
       if(!ss&&!cl_ck&&ck){ if(cl_ult>=0){ double f=FCLK/(cyc-cl_ult); if(f>cl_f) cl_f=f; if(f>CLS_FMAX) cl_rap++; } cl_ult=cyc; } if(ss) cl_ult=-1; cl_ck=ck;
       cl.step(ss,ck,C.cls[1]<0?0:(d>>C.cls[1])&1);
@@ -261,9 +262,9 @@ struct Maestro : AxiLite {
 FILE* abre(const char* n,const char* m){ char p[1024]; snprintf(p,1024,"%s/%s",getenv("SALIDA"),n); return fopen(p,m); }
 static void vivo(){ char p[1024]; snprintf(p,1024,"%s/vivo.txt",getenv("SALIDA")); struct stat st; if(stat(p,&st)) return;
   if(st.st_mtim.tv_sec==vt.tv_sec&&st.st_mtim.tv_nsec==vt.tv_nsec) return; vt=st.st_mtim; FILE* f=fopen(p,"r"); if(!f) return;
-  int sw,b[4]; Canal g[2]; bool ok=fscanf(f,"%d %d %d %d %d",&sw,b,b+1,b+2,b+3)==5; for(auto& x:g) ok&=fscanf(f,"%d %lf %lf %lf %lf %lf",&x.forma,&x.f,&x.a,&x.o,&x.d,&x.ph)==6; int psw,esw; unsigned vm; bool hp=fscanf(f,"%d",&psw)==1, he=hp&&fscanf(f,"%d",&esw)==1, hv=he&&fscanf(f,"%u",&vm)==1; double s3[3]; bool hs=hv&&fscanf(f,"%lf %lf %lf",s3,s3+1,s3+2)==3; int ms_=-1; bool hm=hs&&fscanf(f,"%d",&ms_)==1; int ed=0; bool hg=hm&&fscanf(f,"%d",&ed)==1; fclose(f);
+  int sw,b[4]; Canal g[2]; bool ok=fscanf(f,"%d %d %d %d %d",&sw,b,b+1,b+2,b+3)==5; for(auto& x:g) ok&=fscanf(f,"%d %lf %lf %lf %lf %lf",&x.forma,&x.f,&x.a,&x.o,&x.d,&x.ph)==6; int psw,esw; unsigned vm; bool hp=fscanf(f,"%d",&psw)==1, he=hp&&fscanf(f,"%d",&esw)==1, hv=he&&fscanf(f,"%u",&vm)==1; double s3[3]; bool hs=hv&&fscanf(f,"%lf %lf %lf",s3,s3+1,s3+2)==3; int ms_=-1; bool hm=hs&&fscanf(f,"%d",&ms_)==1; int ed=0; bool hg=hm&&fscanf(f,"%d",&ed)==1; int re_=0; bool hr=hg&&fscanf(f,"%d",&re_)==1; fclose(f);
   if(ok&&hs){ for(int i=0;i<3;i++) P.sens[i]=s3[i]; acl_g(); if(adt&&adt->temp!=P.sens[2]){ adt->temp=P.sens[2]; adt->actualiza(); } } if(ok&&hm&&ms_>=-1&&ms_<=1) P.micsrc=ms_;
-  if(ok){ C.sw=sw&0xFFFF; C.g[0]=g[0]; C.g[1]=g[1]; if(hp) C.psw=psw&15; if(he) C.esw=esw&1; C.viv=hv?vm:0; if(hg&&ed>-100000&&ed<100000) C.envd=ed; } }
+  if(ok){ C.sw=sw&0xFFFF; C.g[0]=g[0]; C.g[1]=g[1]; if(hp) C.psw=psw&15; if(he) C.esw=esw&1; C.viv=hv?vm:0; if(hg&&ed>-100000&&ed<100000) C.envd=ed; if(hr) C.real=re_&1; } }
 static void arranca(){
   for(int& x:P.seg) x=-1; for(int& x:P.vga) x=-1;
   fpm=abre("pmods.csv","w"); fd=abre("digital.csv","w"); fa=abre("analogico.csv","w"); fl=abre("protocolo.txt","w"); fi=abre("ila.csv","w"); fx=abre("axi.csv","w");
@@ -273,7 +274,7 @@ static void arranca(){
     // placa: baudios, botones (inicio y fin en ms), LEDs, display (A-G, punto, AN0-AN7) y UART TX, como índices de LEE()
     auto J=[&](int& x){ return fscanf(c,"%d",&x)==1; };
     if(J(P.baud)&&J(P.nbt)){ if(P.nbt>8||P.nbt<0) P.nbt=0; for(int i=0;i<P.nbt;i++) if(fscanf(c,"%lf %lf",&P.bt[i][0],&P.bt[i][1])!=2) break;
-      if(J(P.nled)){ if(P.nled>32||P.nled<0) P.nled=0; for(int i=0;i<P.nled;i++) J(P.led[i]); } for(int& x:P.seg) J(x); J(P.utx); for(int& x:P.vga) if(!J(x)) break; J(P.hdmi); for(auto& a:P.acl) for(int& x:a) J(x); for(double& x:P.sens) if(fscanf(c,"%lf",&x)!=1) break; for(int& x:P.aud) J(x); for(int& x:P.mic) J(x); J(P.micsrc); for(int& x:P.tmp) J(x); }
+      if(J(P.nled)){ if(P.nled>32||P.nled<0) P.nled=0; for(int i=0;i<P.nled;i++) J(P.led[i]); } for(int& x:P.seg) J(x); J(P.utx); for(int& x:P.vga) if(!J(x)) break; J(P.hdmi); for(auto& a:P.acl) for(int& x:a) J(x); for(double& x:P.sens) if(fscanf(c,"%lf",&x)!=1) break; for(int& x:P.aud) J(x); for(int& x:P.mic) J(x); J(P.micsrc); for(int& x:P.tmp) J(x); if(!J(C.real)) C.real=0; }
     fclose(c); }
   for(int& x:entv) x=-1; hay_ad1=C.pin[0]>=0||C.pin[1]>=0; hay_da2=C.pin[2]>=0||C.pin[3]>=0||C.pin[4]>=0||C.pin[5]>=0;
   hay_cls=C.cls[0]>=0||C.cls[2]>=0; if(hay_cls) fc=abre("cls.csv","w");
